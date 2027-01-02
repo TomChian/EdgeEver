@@ -977,7 +977,7 @@
     "message": "ブックマーク多次元テーブル"
   },
   "bookmarkTableSectionDesc": {
-    "message": "保存したリンクとブラウザのブックマークを 1 つの構造化テーブルノートに集約します。"
+    "message": "数千件のブラウザのブックマークを多次元テーブルへ自動同期。AI 自動分類で一元検索でき、リンク集サイトとして共有も可能です。"
   },
   "bookmarkTableEnableLabel": {
     "message": "ブックマーク表を有効にする"
@@ -991,8 +991,11 @@
   "bookmarkBrowserSyncLabel": {
     "message": "ブラウザのブックマークを自動ミラー同期"
   },
+  "bookmarkRecommendedBadge": {
+    "message": "推奨"
+  },
   "bookmarkBrowserSyncHint": {
-    "message": "既存のブックマークを取り込み、追加・移動・削除を自動反映します（ポップアップから直接保存した行は保持されます）。"
+    "message": "ブラウザのブックマークを多次元テーブルへ自動ミラー同期します。"
   },
   "bookmarkPermissionDenied": {
     "message": "ブックマークの読み取り権限が許可されませんでした。"
@@ -1007,15 +1010,114 @@
     "message": "$1 件を同期（追加 $2、更新 $3、削除 $4）"
   },
   "bookmarkCloudAiLabel": {
-    "message": "新しいブックマークを AI で自動分類"
+    "message": "ブックマークの AI 自動分類"
   },
   "bookmarkCloudAiHint": {
-    "message": "EdgeEver Cloud の AI クレジット（1 件につき 1 点）を使用してカテゴリと要約を自動生成します。"
+    "message": "EdgeEver Cloud の AI クレジット（1 件 1 点）で既存・新規ブックマークのカテゴリと要約を自動生成します。"
   },
   "bookmarkCloudAiCreditsBadge": {
     "message": "残り $1 点"
   },
+  "bookmarkCloudAiFreeGiftBadge": {
+    "message": "無料 100 点進呈"
+  },
   "bookmarkCloudAiSelfHostedHint": {
-    "message": "ワンクリック AI 自動分類は EdgeEver Cloud のホスト型クレジット機能です。セルフホスト環境では EdgeEver MCP 経由でローカル AI エージェントを接続して整理してください。"
+    "message": "セルフホスト環境でも EdgeEver Cloud トークンを連携して AI 自動分類を利用できます（ノートとブックマークは自前サーバーに保持）。"
+  },
+  "bookmarkCloudAiSelfHostedBindHint": {
+    "message": "EdgeEver Cloud にサインインすると、ノートやブックマークを自前サーバーに置いたまま AI 自動分類を利用できます（初回 100 点無料、単体パック購入可）。"
+  },
+  "bookmarkCloudAiGetFreeTokenLink": {
+    "message": "EdgeEver Cloud で無料 100 点と API トークンを取得"
+  },
+  "bookmarkCloudAiTokenPlaceholder": {
+    "message": "EdgeEver Cloud API Token を貼り付け"
+  },
+  "bookmarkCloudAiBindButton": {
+    "message": "連携して有効化"
+  },
+  "bookmarkCloudAiChangeToken": {
+    "message": "トークンを変更"
+  },
+  "bookmarkCloudAiUnlinkToken": {
+    "message": "連携解除"
+  },
+  "bookmarkPopupAiPromptTitle": {
+    "message": "AI 自動分類を有効化"
+  },
+  "bookmarkPopupAiCloudDesc": {
+    "message": "ブックマークのカテゴリと要約を AI で自動生成します（1 件 1 点）。"
+  },
+  "bookmarkPopupAiSelfHostedDesc": {
+    "message": "セルフホスト環境でも公式クラウド AI 点数でブックマークを自動分類できます。"
+  },
+  "bookmarkPopupAiBindAction": {
+    "message": "クラウド AI を連携"
+  },
+  "bookmarkPopupAiDismiss": {
+    "message": "閉じる（設定からいつでも有効化可能）"
+  },
+  "bookmarkPopupPromptTitle": {
+    "message": "ブックマーク表を有効化"
+  },
+  "bookmarkPopupPromptDesc": {
+    "message": "数千件のブラウザのブックマークを多次元テーブルへ自動同期。AI 自動分類で一元検索でき、リンク集サイトとして共有も可能です。強くおすすめします！"
+  },
+  "bookmarkPopupPromptAction": {
+    "message": "有効にする"
+  },
+  "bookmarkPopupEnabling": {
+    "message": "有効化中…"
+  },
+  "bookmarkTableEnabledBadge": {
+    "message": "有効"
+  },
+  "bookmarkPopupEnabledHint": {
+    "message": "ブックマーク表を有効化しました（管理は設定ページへ移動）。同期や AI 分類を設定できます。"
+  },
+  "bookmarkPopupEnabledWithSyncHint": {
+    "message": "ブックマーク表とブラウザ同期を有効化しました（管理は設定ページへ移動）。AI 自動分類も設定できます。"
+  },
+  "bookmarkPopupConfigureSyncAi": {
+    "message": "同期と AI 分類を設定"
+  },
+  "bookmarkPopupConfigureAiOnly": {
+    "message": "AI 自動分類を設定"
+  },
+  "cloudOAuthConnectedStatus": {
+    "message": "EdgeEver Cloud にサインインして接続しました。"
+  },
+  "cloudOAuthFailedStatus": {
+    "message": "EdgeEver Cloud のサインインを完了できませんでした。もう一度お試しください。"
+  },
+  "cloudOAuthSignInHint": {
+    "message": "API トークンのコピー不要で、ワンクリックで EdgeEver Cloud にサインインできます。"
+  },
+  "cloudOAuthSignInButton": {
+    "message": "EdgeEver Cloud でサインイン"
+  },
+  "manualApiTokenFallbackToggle": {
+    "message": "または API トークンを手動で貼り付け"
+  },
+  "manualApiTokenAdvancedToggle": {
+    "message": "詳細設定：API トークンを確認・上書き"
+  },
+  "bookmarkCloudAiOAuthButton": {
+    "message": "EdgeEver Cloud にサインイン（無料 100 点）"
+  },
+  "bookmarkCloudAiSwitchAccount": {
+    "message": "アカウントを切り替え"
+  },
+  "bookmarkAiBackfilling": {
+    "message": "既存のブックマークを AI で分類しています…"
+  },
+  "bookmarkAiBacklogExhaustedPrompt": {
+    "message": "テーブル内に AI 未分類のブックマークが残り $1 件あります。"
+  },
+  "bookmarkAiUnlockPackButton": {
+    "message": "5,000 点パックで続きを分類"
+  },
+  "bookmarkAiBackfillRemainingButton": {
+    "message": "残り $1 件を今すぐ AI 分類"
   }
 }

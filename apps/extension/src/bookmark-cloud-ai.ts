@@ -1,11 +1,61 @@
 import { BOOKMARK_CATEGORY_KEYS, type BookmarkCategoryKey } from "./bookmark";
+import { type BookmarkTableSettings } from "./bookmark-table-storage";
+import {
+  normalizeCloudAccountProfile,
+  saveStoredCloudAccountProfile,
+  type CloudAccountProfile,
+} from "./cloud-oauth";
 import { normalizeInstanceUrl, type ExtensionSettings } from "./extension";
 
 export const CLOUD_AI_BATCH_LIMIT = 40;
+export const OFFICIAL_CLOUD_AI_ORIGIN = "https://app.edgeever.app";
+export const OFFICIAL_CLOUD_AI_TOKENS_URL = "https://app.edgeever.app/settings?tab=mcp";
+
+export function isOfficialCloudAiInstance(instanceUrl: string): boolean {
+  const normalized = normalizeInstanceUrl(instanceUrl);
+  if (!normalized) return false;
+  try {
+    const host = new URL(normalized).hostname.toLowerCase();
+    return host === "app.edgeever.app" || host.endsWith(".edgeever.app");
+  } catch {
+    return false;
+  }
+}
+
+export function resolveCloudAiCredentials(
+  settings: Pick<ExtensionSettings, "instanceUrl" | "token">,
+  btSettings?: Pick<BookmarkTableSettings, "cloudAiToken">,
+): {
+  baseUrl: string;
+  token: string;
+  mode: "native_cloud" | "self_hosted_cloud_token" | "self_hosted_unbound";
+} {
+  if (isOfficialCloudAiInstance(settings.instanceUrl)) {
+    return {
+      baseUrl: normalizeInstanceUrl(settings.instanceUrl),
+      token: settings.token.trim(),
+      mode: "native_cloud",
+    };
+  }
+  const cloudToken = btSettings?.cloudAiToken?.trim() ?? "";
+  if (cloudToken) {
+    return {
+      baseUrl: OFFICIAL_CLOUD_AI_ORIGIN,
+      token: cloudToken,
+      mode: "self_hosted_cloud_token",
+    };
+  }
+  return {
+    baseUrl: OFFICIAL_CLOUD_AI_ORIGIN,
+    token: "",
+    mode: "self_hosted_unbound",
+  };
+}
 
 export type CloudAiCreditsStatus =
   | {
       supported: true;
+      mode: "native_cloud" | "self_hosted_cloud_token";
       gatewayConfigured: boolean;
       planCode: string;
       balance: number;
@@ -14,10 +64,15 @@ export type CloudAiCreditsStatus =
       topupAvailable: boolean;
       topupPackCredits: number;
       upgradeUrl: string;
+      account: CloudAccountProfile | null;
     }
   | {
       supported: false;
-      reason: "self_hosted_or_unavailable" | "unauthorized" | "network_error";
+      reason:
+        | "self_hosted_needs_cloud_token"
+        | "self_hosted_or_unavailable"
+        | "unauthorized"
+        | "network_error";
     };
 
 export interface CloudBookmarkAiInput {
@@ -25,6 +80,7 @@ export interface CloudBookmarkAiInput {
   title: string;
   url: string;
   folder?: string;
+  snippet?: string;
 }
 
 export interface CloudBookmarkAiItemResult {
@@ -47,16 +103,23 @@ const VALID_CATEGORY_KEYS = new Set<string>(BOOKMARK_CATEGORY_KEYS);
 export async function fetchCloudAiCreditsStatus(
   settings: Pick<ExtensionSettings, "instanceUrl" | "token">,
   fetchImpl: typeof fetch = fetch,
+  btSettings?: Pick<BookmarkTableSettings, "cloudAiToken">,
 ): Promise<CloudAiCreditsStatus> {
-  const baseUrl = normalizeInstanceUrl(settings.instanceUrl);
-  if (!baseUrl || !settings.token.trim()) {
+  if (!normalizeInstanceUrl(settings.instanceUrl) || !settings.token.trim()) {
+    return { supported: false, reason: "unauthorized" };
+  }
+  const creds = resolveCloudAiCredentials(settings, btSettings);
+  if (creds.mode === "self_hosted_unbound") {
+    return { supported: false, reason: "self_hosted_needs_cloud_token" };
+  }
+  if (!creds.baseUrl || !creds.token) {
     return { supported: false, reason: "unauthorized" };
   }
   try {
-    const res = await fetchImpl(`${baseUrl}/api/v1/cloud/ai/credits`, {
+    const res = await fetchImpl(`${creds.baseUrl}/api/v1/cloud/ai/credits`, {
       method: "GET",
       headers: {
-        Authorization: `Bearer ${settings.token}`,
+        Authorization: `Bearer ${creds.token}`,
         Accept: "application/json",
       },
       signal: AbortSignal.timeout(10_000),
@@ -80,14 +143,35 @@ export async function fetchCloudAiCreditsStatus(
       topupAvailable?: boolean;
       topupPackCredits?: number;
       upgradeUrl?: string;
+      account?: {
+        email?: unknown;
+        displayName?: unknown;
+        avatarUrl?: unknown;
+      } | null;
     } | null;
     if (!data || !data.available) {
       return { supported: false, reason: "self_hosted_or_unavailable" };
     }
+    const planCode = typeof data.planCode === "string" ? data.planCode : "free";
+    const account = data.account
+      ? normalizeCloudAccountProfile({
+          email: data.account.email,
+          displayName: data.account.displayName,
+          avatarUrl: data.account.avatarUrl,
+          planCode,
+        })
+      : null;
+    if (account) {
+      void saveStoredCloudAccountProfile(
+        creds.mode === "native_cloud" ? "primary" : "cloud_ai",
+        account,
+      );
+    }
     return {
       supported: true,
+      mode: creds.mode,
       gatewayConfigured: data.gatewayConfigured !== false,
-      planCode: typeof data.planCode === "string" ? data.planCode : "free",
+      planCode,
       balance: Math.max(0, Number(data.balance ?? 0)),
       includedBalance: Math.max(0, Number(data.includedBalance ?? 0)),
       purchasedBalance: Math.max(0, Number(data.purchasedBalance ?? 0)),
@@ -95,7 +179,8 @@ export async function fetchCloudAiCreditsStatus(
       topupPackCredits: Math.max(0, Number(data.topupPackCredits ?? 0)),
       upgradeUrl: typeof data.upgradeUrl === "string" && data.upgradeUrl
         ? data.upgradeUrl
-        : `${baseUrl}/_cloud/billing?buy=ai_credits`,
+        : `${creds.baseUrl}/_cloud/billing?buy=ai_credits`,
+      account,
     };
   } catch {
     return { supported: false, reason: "network_error" };
@@ -108,17 +193,20 @@ export async function classifyBookmarksWithCloudAi(
   options: {
     locale?: string;
     fetchImpl?: typeof fetch;
+    btSettings?: Pick<BookmarkTableSettings, "cloudAiToken">;
   } = {},
 ): Promise<CloudBookmarkAiBatchOutcome> {
-  const baseUrl = normalizeInstanceUrl(settings.instanceUrl);
-  if (!baseUrl || !settings.token.trim() || items.length === 0) {
+  const creds = resolveCloudAiCredentials(settings, options.btSettings);
+  const baseUrl = creds.baseUrl;
+  const authToken = creds.token;
+  if (!baseUrl || !authToken || items.length === 0) {
     return {
       results: [],
       creditsCharged: 0,
       remainingBalance: null,
       exhausted: false,
       upgradeUrl: null,
-      unsupported: false,
+      unsupported: creds.mode === "self_hosted_unbound",
     };
   }
 
@@ -141,7 +229,7 @@ export async function classifyBookmarksWithCloudAi(
       res = await fetchFn(`${baseUrl}/api/v1/cloud/ai/bookmark-classify`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${settings.token}`,
+          Authorization: `Bearer ${authToken}`,
           "Content-Type": "application/json",
           Accept: "application/json",
         },

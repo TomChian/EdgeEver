@@ -52,6 +52,18 @@ import {
   type ExtensionSettings,
 } from "./extension";
 
+import {
+  backfillBookmarkTableWithCloudAi,
+  countUnclassifiedBookmarkRows,
+  findExistingRemoteBookmarkTable,
+} from "./bookmark-table-backfill";
+
+export {
+  backfillBookmarkTableWithCloudAi,
+  countUnclassifiedBookmarkRows,
+  findExistingRemoteBookmarkTable,
+};
+
 export {
   BOOKMARK_SYNC_STATE_PREFIX,
   BOOKMARK_TABLE_SETTINGS_KEY,
@@ -226,21 +238,35 @@ export async function ensureBookmarkTableMemo(
   btSettings: BookmarkTableSettings;
   created: boolean;
 }> {
-  if (!options.forceCreateNew && btSettings.tableMemoId) {
-    const existing = await fetchRemoteBookmarkTableSnapshot(
-      settings,
-      btSettings.tableMemoId,
-      options.fetchImpl,
-    );
-    if (existing) {
-      const updatedSettings =
-        btSettings.notebookId !== existing.notebookId
-          ? { ...btSettings, notebookId: existing.notebookId }
-          : btSettings;
-      if (updatedSettings !== btSettings) {
+  if (!options.forceCreateNew) {
+    if (btSettings.tableMemoId) {
+      const existing = await fetchRemoteBookmarkTableSnapshot(
+        settings,
+        btSettings.tableMemoId,
+        options.fetchImpl,
+      );
+      if (existing) {
+        const updatedSettings: BookmarkTableSettings = {
+          ...btSettings,
+          enabled: true,
+          notebookId: existing.notebookId,
+        };
         await saveBookmarkTableSettings(updatedSettings);
+        return { snapshot: existing, btSettings: updatedSettings, created: false };
       }
-      return { snapshot: existing, btSettings: updatedSettings, created: false };
+    }
+
+    // Multi-browser discovery: reuse an existing compatible `bookmark-table` memo on the same account
+    const discovered = await findExistingRemoteBookmarkTable(settings, options.fetchImpl);
+    if (discovered) {
+      const boundSettings: BookmarkTableSettings = {
+        ...btSettings,
+        enabled: true,
+        tableMemoId: discovered.memoId,
+        notebookId: discovered.notebookId,
+      };
+      await saveBookmarkTableSettings(boundSettings);
+      return { snapshot: discovered, btSettings: boundSettings, created: false };
     }
   }
 
@@ -525,6 +551,16 @@ export async function syncBrowserBookmarksToTable(input: {
         diff.operations,
         fetchFn,
       );
+      for (const op of diff.operations) {
+        if (op.op === "add_record") {
+          snapshot.records.set(op.recordId, { ...op.cells });
+        } else if (op.op === "update_record") {
+          const prevCells = snapshot.records.get(op.recordId) ?? {};
+          snapshot.records.set(op.recordId, { ...prevCells, ...op.cells });
+        } else if (op.op === "remove_record") {
+          snapshot.records.delete(op.recordId);
+        }
+      }
       snapshot = { ...snapshot, revision: applied.revision };
       break;
     } catch (err) {
@@ -576,11 +612,16 @@ export async function syncBrowserBookmarksToTable(input: {
       const aiOutcome = await classifyBookmarksWithCloudAi(settings, candidates, {
         locale: input.locale,
         fetchImpl: fetchFn,
+        btSettings,
       });
       if (aiOutcome.results.length > 0) {
         const schemaLocale = resolveBookmarkSchemaLocale(input.locale);
         const aiOps: TableRecordOperation[] = aiOutcome.results.map((r) => {
           nextAiClassifiedIds[r.id] = true;
+          const rowCells = snapshot.records.get(r.id);
+          if (rowCells && r.summary) {
+            rowCells[BOOKMARK_TABLE_FIELD_IDS.summary] = r.summary;
+          }
           return {
             op: "update_record",
             recordId: r.id,
@@ -643,9 +684,11 @@ export async function syncBrowserBookmarksToTable(input: {
     ...finalStats,
     aiClassified,
   };
+  const unclassifiedCount = countUnclassifiedBookmarkRows(snapshot.records, nextAiClassifiedIds);
   await saveBookmarkSyncLocalState(settings.instanceUrl, snapshot.memoId, {
     nodes: currentNodes,
     aiClassifiedIds: nextAiClassifiedIds,
+    unclassifiedCount,
     lastSyncAt: nowIso,
     lastSyncSummary: summary,
     lastError: aiError,
@@ -663,6 +706,7 @@ export async function saveTabToBookmarkTable(input: {
   settings: ExtensionSettings;
   btSettings: BookmarkTableSettings;
   tab: { url?: string; title?: string };
+  snippet?: string;
   locale?: string;
   fetchImpl?: typeof fetch;
 }): Promise<SavedBookmarkTableRow> {
@@ -745,10 +789,18 @@ export async function saveTabToBookmarkTable(input: {
   if (btSettings.cloudAiEnabled && (isNew || (!summary && categoryKey === "other"))) {
     const localState = await getBookmarkSyncLocalState(settings.instanceUrl, snapshot.memoId);
     if (!localState.aiClassifiedIds[recordId]) {
+      const cleanSnippet = input.snippet?.replace(/\s+/g, " ").trim().slice(0, 320) ?? "";
       const aiOutcome = await classifyBookmarksWithCloudAi(
         settings,
-        [{ id: recordId, title, url: rawUrl }],
-        { locale: input.locale, fetchImpl: fetchFn },
+        [
+          {
+            id: recordId,
+            title,
+            url: rawUrl,
+            ...(cleanSnippet ? { snippet: cleanSnippet } : {}),
+          },
+        ],
+        { locale: input.locale, fetchImpl: fetchFn, btSettings },
       );
       const hit = aiOutcome.results[0];
       if (hit) {

@@ -191,6 +191,46 @@ export type BookmarkSaveOutcome =
   | { kind: "clip"; clip: SavedClip | undefined; message: string }
   | { kind: "bookmark-table-row"; bookmarkRow: SavedBookmarkTableRow; message: string };
 
+async function extractLiveTabBookmarkSnippet(tabId: number | undefined): Promise<string> {
+  if (typeof tabId !== "number" || typeof chrome?.scripting?.executeScript !== "function") {
+    return "";
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const execPromise = chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+        const meta =
+          clean(document.querySelector('meta[name="description"]')?.getAttribute("content")) ||
+          clean(document.querySelector('meta[property="og:description"]')?.getAttribute("content")) ||
+          clean(document.querySelector('meta[name="twitter:description"]')?.getAttribute("content"));
+        const container =
+          document.querySelector("article") ||
+          document.querySelector("main") ||
+          document.querySelector('[role="main"]') ||
+          document.body;
+        const bodyLead = clean((container as HTMLElement | null)?.innerText ?? "").slice(0, 260);
+        if (meta && bodyLead && !bodyLead.startsWith(meta.slice(0, 40))) {
+          return `${meta} — ${bodyLead}`.slice(0, 320);
+        }
+        return (meta || bodyLead).slice(0, 320);
+      },
+    });
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 1_200);
+    });
+    const results = await Promise.race([execPromise, timeoutPromise]);
+    if (!Array.isArray(results)) return "";
+    const first = results[0]?.result;
+    return typeof first === "string" ? first.trim().slice(0, 320) : "";
+  } catch {
+    return "";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export const saveBookmark = async (instanceUrl: string): Promise<BookmarkSaveOutcome> => {
   // Chrome closes the popup during its prompt. Start the request in the same
   // user gesture and retain the tab and settings from before the decision.
@@ -207,10 +247,14 @@ export const saveBookmark = async (instanceUrl: string): Promise<BookmarkSaveOut
 
   const executeSave = async (): Promise<BookmarkSaveOutcome> => {
     if (btSettings.enabled) {
+      const snippet = btSettings.cloudAiEnabled
+        ? await extractLiveTabBookmarkSnippet(tab.id)
+        : "";
       const bookmarkRow = await saveTabToBookmarkTable({
         settings,
         btSettings,
         tab,
+        ...(snippet ? { snippet } : {}),
       });
       return {
         kind: "bookmark-table-row",

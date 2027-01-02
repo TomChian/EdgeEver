@@ -7,6 +7,7 @@ import { t } from "./i18n";
 import { PLATFORM_MENUS, platformTarget, socialPlatform } from "./platform-clip";
 import { VIDEO_DOCUMENT_PATTERNS } from "./video/patterns";
 import {
+  handleBackfillBookmarkTableAiMessage,
   handleEnsureBookmarkTableMessage,
   handleManualBookmarkTableSyncMessage,
   handleUpdateBookmarkTableRowMessage,
@@ -513,8 +514,16 @@ chrome.runtime.onMessage.addListener((message: { type?: string; instanceUrl?: st
   }
 
   if (message.type === "ensureBookmarkTable" && _sender.id === chrome.runtime.id) {
-    const forceCreateNew = Boolean((message as { forceCreateNew?: boolean }).forceCreateNew);
-    void handleEnsureBookmarkTableMessage({ forceCreateNew }).then(
+    const opts = message as {
+      forceCreateNew?: boolean;
+      autoEnableSyncOnPermission?: boolean;
+      enableBrowserSync?: boolean;
+    };
+    void handleEnsureBookmarkTableMessage({
+      forceCreateNew: Boolean(opts.forceCreateNew),
+      autoEnableSyncOnPermission: Boolean(opts.autoEnableSyncOnPermission),
+      enableBrowserSync: Boolean(opts.enableBrowserSync),
+    }).then(
       result => sendResponse(result),
       error => sendResponse({ ok: false, message: describeSaveError(error) }),
     );
@@ -523,6 +532,14 @@ chrome.runtime.onMessage.addListener((message: { type?: string; instanceUrl?: st
 
   if (message.type === "syncBookmarkTableNow" && _sender.id === chrome.runtime.id) {
     void handleManualBookmarkTableSyncMessage().then(
+      result => sendResponse(result),
+      error => sendResponse({ ok: false, message: describeSaveError(error) }),
+    );
+    return true;
+  }
+
+  if (message.type === "backfillBookmarkTableAi" && _sender.id === chrome.runtime.id) {
+    void handleBackfillBookmarkTableAiMessage().then(
       result => sendResponse(result),
       error => sendResponse({ ok: false, message: describeSaveError(error) }),
     );

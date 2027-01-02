@@ -977,7 +977,7 @@
     "message": "书签多维表格"
   },
   "bookmarkTableSectionDesc": {
-    "message": "将随手收藏的网址与浏览器书签统一沉淀进一张多视图多维表格笔记，告别零散的单行链接笔记。"
+    "message": "自动同步上千条浏览器书签至多维表格，AI 智能归类，方便统一查找，还可分享为导航站。"
   },
   "bookmarkTableEnableLabel": {
     "message": "启用书签多维表格"
@@ -991,8 +991,11 @@
   "bookmarkBrowserSyncLabel": {
     "message": "自动镜像同步浏览器书签"
   },
+  "bookmarkRecommendedBadge": {
+    "message": "强烈推荐"
+  },
   "bookmarkBrowserSyncHint": {
-    "message": "首次开启自动导入历史书签，并在浏览器新增、改名、移目录或删除书签时自动镜像同步（通过弹窗「存入书签表」单独保存的记录不会被误删）。"
+    "message": "可自动镜像同步浏览器书签到多维表格。"
   },
   "bookmarkPermissionDenied": {
     "message": "未获得浏览器书签读取权限，无法开启自动同步。"
@@ -1007,15 +1010,114 @@
     "message": "已镜像 $1 条书签（新增 $2，更新 $3，移除 $4）"
   },
   "bookmarkCloudAiLabel": {
-    "message": "AI 自动归纳新增书签"
+    "message": "AI 智能归类书签"
   },
   "bookmarkCloudAiHint": {
-    "message": "使用 EdgeEver Cloud 官方托管 AI 点数（每成功归类 1 条消耗 1 点）自动生成语义分类与一句话简介。"
+    "message": "使用 EdgeEver Cloud 官方托管 AI 点数（1 点/条）自动为已有与新增书签生成精准分类和一句话简介。"
   },
   "bookmarkCloudAiCreditsBadge": {
     "message": "剩余 $1 点"
   },
+  "bookmarkCloudAiFreeGiftBadge": {
+    "message": "免费赠 100 点"
+  },
   "bookmarkCloudAiSelfHostedHint": {
-    "message": "内置一键 AI 自动归类为 EdgeEver Cloud 官方托管算力权益；自托管或使用自定义模型请通过 EdgeEver MCP 连接本地 AI Agent 整理书签表。"
+    "message": "支持自托管实例接入 EdgeEver Cloud 官方托管算力（新号免费领 100 点，亦可按需单独购买点数包；笔记与书签表仍存储在你的自托管实例）。"
+  },
+  "bookmarkCloudAiSelfHostedBindHint": {
+    "message": "连接 EdgeEver Cloud 官方算力即可一键 AI 归类自托管书签表（新号免费领 100 点，支持单独购买点数包；笔记与书签数据仍 100% 存储在你的自托管服务器）。"
+  },
+  "bookmarkCloudAiGetFreeTokenLink": {
+    "message": "去 EdgeEver Cloud 免费领取 100 点并获取 API Token"
+  },
+  "bookmarkCloudAiTokenPlaceholder": {
+    "message": "粘贴 EdgeEver Cloud API Token"
+  },
+  "bookmarkCloudAiBindButton": {
+    "message": "绑定并开启"
+  },
+  "bookmarkCloudAiChangeToken": {
+    "message": "更换 Cloud Token"
+  },
+  "bookmarkCloudAiUnlinkToken": {
+    "message": "解绑"
+  },
+  "bookmarkPopupAiPromptTitle": {
+    "message": "开启 AI 智能归类"
+  },
+  "bookmarkPopupAiCloudDesc": {
+    "message": "自动为表内书签生成语义分类与一句话用途简介（1 点/条）。"
+  },
+  "bookmarkPopupAiSelfHostedDesc": {
+    "message": "自托管亦可接入官方云算力自动归类写简介（书签仍存你的自托管实例）。"
+  },
+  "bookmarkPopupAiBindAction": {
+    "message": "绑定官方云算力"
+  },
+  "bookmarkPopupAiDismiss": {
+    "message": "暂不开启（后续可在设置页开启）"
+  },
+  "bookmarkPopupPromptTitle": {
+    "message": "开启书签多维表格"
+  },
+  "bookmarkPopupPromptDesc": {
+    "message": "自动同步上千条浏览器书签至多维表格，AI 智能归类，方便统一查找，还可分享为导航站。强烈建议开启！"
+  },
+  "bookmarkPopupPromptAction": {
+    "message": "一键开启"
+  },
+  "bookmarkPopupEnabling": {
+    "message": "正在开启…"
+  },
+  "bookmarkTableEnabledBadge": {
+    "message": "已开启"
+  },
+  "bookmarkPopupEnabledHint": {
+    "message": "已开启书签多维表格（后续管理已收归设置页），可继续开启浏览器书签同步与 AI 自动归类。"
+  },
+  "bookmarkPopupEnabledWithSyncHint": {
+    "message": "已开启书签多维表格并自动同步浏览器书签（后续管理已收归设置页），可进一步开启 AI 自动归类。"
+  },
+  "bookmarkPopupConfigureSyncAi": {
+    "message": "配置书签同步与 AI 归类"
+  },
+  "bookmarkPopupConfigureAiOnly": {
+    "message": "开启 AI 自动归类"
+  },
+  "cloudOAuthConnectedStatus": {
+    "message": "已登录并连接 EdgeEver Cloud。"
+  },
+  "cloudOAuthFailedStatus": {
+    "message": "EdgeEver Cloud 登录授权未完成，请重试。"
+  },
+  "cloudOAuthSignInHint": {
+    "message": "一键登录官方托管工作区，免手动创建或复制粘贴 API Token。"
+  },
+  "cloudOAuthSignInButton": {
+    "message": "一键登录 EdgeEver Cloud"
+  },
+  "manualApiTokenFallbackToggle": {
+    "message": "或手动粘贴 API Token"
+  },
+  "manualApiTokenAdvancedToggle": {
+    "message": "高级：手动查看或覆盖 API Token"
+  },
+  "bookmarkCloudAiOAuthButton": {
+    "message": "一键登录 EdgeEver Cloud 领 100 点免费算力"
+  },
+  "bookmarkCloudAiSwitchAccount": {
+    "message": "切换账号"
+  },
+  "bookmarkAiBackfilling": {
+    "message": "正在使用 AI 智能归类存量书签…"
+  },
+  "bookmarkAiBacklogExhaustedPrompt": {
+    "message": "免费额度已整理完前一批书签，表内还剩 $1 条历史书签待 AI 智能归类。"
+  },
+  "bookmarkAiUnlockPackButton": {
+    "message": "解锁 5,000 点继续整理"
+  },
+  "bookmarkAiBackfillRemainingButton": {
+    "message": "立即 AI 归类剩余 $1 条"
   }
 }

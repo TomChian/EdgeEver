@@ -1,9 +1,20 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ChevronRight, ExternalLink, RefreshCw } from "lucide-react";
+import { ChevronRight, ExternalLink } from "lucide-react";
 import {
   fetchCloudAiCreditsStatus,
+  isOfficialCloudAiInstance,
+  OFFICIAL_CLOUD_AI_ORIGIN,
   type CloudAiCreditsStatus,
 } from "../bookmark-cloud-ai";
+import {
+  beginExtensionCloudOAuth,
+  completeExtensionCloudOAuthCallback,
+  getStoredCloudAccountProfiles,
+  saveStoredCloudAccountProfile,
+  type CloudAccountProfile,
+  type ExtensionCloudOAuthProvider,
+  type ExtensionCloudOAuthPurpose,
+} from "../cloud-oauth";
 import {
   DEFAULT_BOOKMARK_TABLE_SETTINGS,
   getBookmarkSyncLocalState,
@@ -32,6 +43,11 @@ import {
 } from "../options-state";
 import { getDiagnosticInfo, diagnosticText, type DiagnosticInfo } from "../diagnostics";
 import { t } from "../i18n";
+import {
+  CloudOAuthSignInButtons,
+  ConnectedCloudAccountCard,
+} from "./cloud-account-widgets";
+import { BookmarkTableOptionsCard } from "./options-bookmark-table-card";
 import { Button, Input, Status, type Feedback } from "./primitives";
 import { platformGroups } from "./platforms";
 
@@ -82,8 +98,16 @@ export function Options() {
   const [btBusy, setBtBusy] = useState(false);
   const [btFeedback, setBtFeedback] = useState<Feedback>({ message: "" });
   const [cloudAiStatus, setCloudAiStatus] = useState<CloudAiCreditsStatus | null>(null);
+  const [cloudAiTokenDraft, setCloudAiTokenDraft] = useState("");
+  const [editingCloudAiToken, setEditingCloudAiToken] = useState(false);
+  const [highlightBookmarkSection, setHighlightBookmarkSection] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [backfillBusy, setBackfillBusy] = useState(false);
+  const [primaryProfile, setPrimaryProfile] = useState<CloudAccountProfile | null>(null);
+  const [cloudAiProfile, setCloudAiProfile] = useState<CloudAccountProfile | null>(null);
 
   const isConnected = Boolean(savedSettings.instanceUrl.trim() && savedSettings.token.trim());
+  const isOfficialCloud = isOfficialCloudAiInstance(savedSettings.instanceUrl);
   const effectiveInstanceUrl = resolveEffectiveInstanceUrl({ useSelfHosted, customInstanceUrl });
   const tokenSettingsUrl = getApiTokensUrl(effectiveInstanceUrl);
 
@@ -94,13 +118,61 @@ export function Options() {
       return;
     }
     const [aiStat, syncStat] = await Promise.all([
-      fetchCloudAiCreditsStatus(activeSettings),
+      fetchCloudAiCreditsStatus(activeSettings, fetch, activeBt),
       activeBt.tableMemoId
         ? getBookmarkSyncLocalState(activeSettings.instanceUrl, activeBt.tableMemoId)
         : Promise.resolve(null),
     ]);
     setCloudAiStatus(aiStat);
     setBtSyncState(syncStat);
+    if (aiStat.supported && aiStat.account) {
+      if (aiStat.mode === "native_cloud") {
+        setPrimaryProfile(aiStat.account);
+      } else {
+        setCloudAiProfile(aiStat.account);
+      }
+    }
+  }
+
+  async function startCloudOAuth(
+    purpose: ExtensionCloudOAuthPurpose,
+    provider?: ExtensionCloudOAuthProvider,
+  ) {
+    if (!ready || busy || btBusy || oauthBusy) return;
+    setOauthBusy(true);
+    if (purpose === "primary_connection") setFeedback({ message: "" });
+    else setBtFeedback({ message: "" });
+    try {
+      await requestInstancePermission(OFFICIAL_CLOUD_AI_ORIGIN);
+      const redirectUri = chrome.runtime.getURL("options.html");
+      const authUrl = await beginExtensionCloudOAuth({
+        purpose,
+        provider,
+        redirectUri,
+        locale: chrome.i18n?.getUILanguage?.(),
+      });
+      window.location.assign(authUrl);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : t("connectionFailed");
+      if (purpose === "primary_connection") setFeedback({ message: msg, kind: "error" });
+      else setBtFeedback({ message: msg, kind: "error" });
+      setOauthBusy(false);
+    }
+  }
+
+  async function runManualAiBackfill() {
+    if (!ready || backfillBusy || btBusy || !btSettings.enabled || !btSettings.cloudAiEnabled) return;
+    setBackfillBusy(true);
+    setBtFeedback({ message: t("bookmarkAiBackfilling") });
+    try {
+      await chrome.runtime.sendMessage({ type: "backfillBookmarkTableAi" });
+      await refreshCloudAiAndSyncState(savedSettings, btSettings);
+      setBtFeedback({ message: "" });
+    } catch (error) {
+      setBtFeedback({ message: error instanceof Error ? error.message : t("saveFailed"), kind: "error" });
+    } finally {
+      setBackfillBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -108,11 +180,53 @@ export function Options() {
     void Promise.all([
       getSettings(),
       getBookmarkTableSettings().catch(() => DEFAULT_BOOKMARK_TABLE_SETTINGS),
-    ]).then(async ([value, btValue]) => {
+      getStoredCloudAccountProfiles(),
+    ]).then(async ([initialValue, initialBtValue, storedProfiles]) => {
+      if (!active) return;
+      let value = initialValue;
+      let btValue = initialBtValue;
+      let nextPrimaryProfile = storedProfiles.primaryProfile;
+      let nextCloudAiProfile = storedProfiles.cloudAiProfile;
+
+      if (typeof window !== "undefined" && (window.location.search.includes("code=") || window.location.search.includes("error="))) {
+        const oauthRes = await completeExtensionCloudOAuthCallback({ search: window.location.search });
+        window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
+        if (oauthRes?.ok) {
+          if (oauthRes.purpose === "self_hosted_ai") {
+            btValue = {
+              ...btValue,
+              cloudAiToken: oauthRes.sessionToken,
+              cloudAiEnabled: true,
+            };
+            await saveBookmarkTableSettings(btValue);
+            nextCloudAiProfile = oauthRes.account;
+            await saveStoredCloudAccountProfile("cloud_ai", oauthRes.account);
+            setHighlightBookmarkSection(true);
+            setBtFeedback({ message: t("cloudOAuthConnectedStatus"), kind: "success" });
+            void chrome.runtime.sendMessage({ type: "backfillBookmarkTableAi" }).catch(() => undefined);
+          } else {
+            value = {
+              ...value,
+              instanceUrl: oauthRes.instanceUrl,
+              token: oauthRes.sessionToken,
+            };
+            await saveSettings(value);
+            nextPrimaryProfile = oauthRes.account;
+            await saveStoredCloudAccountProfile("primary", oauthRes.account);
+            setFeedback({ message: t("cloudOAuthConnectedStatus"), kind: "success" });
+          }
+        } else if (oauthRes && !oauthRes.ok && oauthRes.code !== "oauth_cancelled") {
+          const targetSetter = oauthRes.purpose === "self_hosted_ai" ? setBtFeedback : setFeedback;
+          targetSetter({ message: t("cloudOAuthFailedStatus"), kind: "error" });
+        }
+      }
+
       if (!active) return;
       const selfHosted = isSelfHostedInstanceUrl(value.instanceUrl);
       setSavedSettings(value);
       setBtSettings(btValue);
+      setPrimaryProfile(nextPrimaryProfile);
+      setCloudAiProfile(nextCloudAiProfile);
       setUseSelfHosted(selfHosted);
       setCustomInstanceUrl(selfHosted ? value.instanceUrl : "");
       setToken(value.token);
@@ -137,6 +251,17 @@ export function Options() {
     });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!ready || typeof window === "undefined") return;
+    if (window.location.hash === "#bookmark-table") {
+      setHighlightBookmarkSection(true);
+      document.getElementById("bookmark-table-section")?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [ready]);
 
   function toggleSelfHosted() {
     if (!ready || busy) return;
@@ -213,6 +338,8 @@ export function Options() {
     try {
       const next: ExtensionSettings = { ...savedSettings, instanceUrl: "", token: "", notebookId: "" };
       await saveSettings(next);
+      await saveStoredCloudAccountProfile("primary", null);
+      setPrimaryProfile(null);
       setSavedSettings(next);
       setUseSelfHosted(false);
       setCustomInstanceUrl("");
@@ -240,33 +367,41 @@ export function Options() {
     }
   }
 
-  async function toggleBookmarkTableEnabled() {
-    if (!ready || btBusy || !isConnected) return;
+  async function enableBookmarkTable() {
+    if (!ready || btBusy || !isConnected || btSettings.enabled) return;
     setBtBusy(true);
     setBtFeedback({ message: "" });
     try {
-      if (!btSettings.enabled) {
-        await requestInstancePermission(savedSettings.instanceUrl);
-        const res = await chrome.runtime.sendMessage({ type: "ensureBookmarkTable" }) as {
-          ok?: boolean;
-          btSettings?: BookmarkTableSettings;
-          message?: string;
-        };
-        if (!res?.ok || !res.btSettings) {
-          throw new Error(res?.message || t("settingsSaveFailed"));
-        }
-        setBtSettings(res.btSettings);
+      // Request optional "bookmarks" permission right inside the first-enable user gesture
+      let bookmarksGranted = false;
+      if (typeof chrome.permissions?.request === "function") {
+        bookmarksGranted = await chrome.permissions
+          .request({ permissions: ["bookmarks"] })
+          .catch(() => false);
+      }
+      await requestInstancePermission(savedSettings.instanceUrl);
+      const res = await chrome.runtime.sendMessage({
+        type: "ensureBookmarkTable",
+        enableBrowserSync: bookmarksGranted,
+      }) as {
+        ok?: boolean;
+        btSettings?: BookmarkTableSettings;
+        message?: string;
+      };
+      if (!res?.ok || !res.btSettings) {
+        throw new Error(res?.message || t("settingsSaveFailed"));
+      }
+      setBtSettings(res.btSettings);
+      if (res.btSettings.browserSyncEnabled) {
+        setBtFeedback({ message: t("bookmarkSyncing") });
+        await chrome.runtime.sendMessage({ type: "syncBookmarkTableNow" }).catch(() => undefined);
+        const latestBt = await getBookmarkTableSettings();
+        setBtSettings(latestBt);
+        await refreshCloudAiAndSyncState(savedSettings, latestBt);
+        setBtFeedback({ message: "" });
+      } else {
         await refreshCloudAiAndSyncState(savedSettings, res.btSettings);
         setBtFeedback({ message: t("bookmarkTableReadyStatus"), kind: "success" });
-      } else {
-        const next: BookmarkTableSettings = {
-          ...btSettings,
-          enabled: false,
-          browserSyncEnabled: false,
-        };
-        await saveBookmarkTableSettings(next);
-        setBtSettings(next);
-        setBtFeedback({ message: t("settingsSaved"), kind: "success" });
       }
     } catch (error) {
       setBtFeedback({ message: error instanceof Error ? error.message : t("settingsSaveFailed"), kind: "error" });
@@ -310,17 +445,7 @@ export function Options() {
         if (!syncRes?.ok) {
           throw new Error(syncRes?.error?.message || syncRes?.message || t("saveFailed"));
         }
-        if (syncRes.stats) {
-          setBtFeedback({
-            message: t("bookmarkSyncSummary", [
-              String(syncRes.stats.totalBrowserBookmarks),
-              String(syncRes.stats.added),
-              String(syncRes.stats.updated),
-              String(syncRes.stats.removed),
-            ]),
-            kind: "success",
-          });
-        }
+        setBtFeedback({ message: "" });
       } else {
         const next: BookmarkTableSettings = { ...btSettings, browserSyncEnabled: false };
         await saveBookmarkTableSettings(next);
@@ -351,17 +476,7 @@ export function Options() {
       if (!syncRes?.ok) {
         throw new Error(syncRes?.error?.message || syncRes?.message || t("saveFailed"));
       }
-      if (syncRes.stats) {
-        setBtFeedback({
-          message: t("bookmarkSyncSummary", [
-            String(syncRes.stats.totalBrowserBookmarks),
-            String(syncRes.stats.added),
-            String(syncRes.stats.updated),
-            String(syncRes.stats.removed),
-          ]),
-          kind: "success",
-        });
-      }
+      setBtFeedback({ message: "" });
     } catch (error) {
       setBtFeedback({ message: error instanceof Error ? error.message : t("saveFailed"), kind: "error" });
     } finally {
@@ -371,13 +486,76 @@ export function Options() {
 
   async function toggleBookmarkCloudAi() {
     if (!ready || btBusy || !btSettings.enabled || !cloudAiStatus?.supported) return;
+    const enabling = !btSettings.cloudAiEnabled;
     const next: BookmarkTableSettings = {
       ...btSettings,
-      cloudAiEnabled: !btSettings.cloudAiEnabled,
+      cloudAiEnabled: enabling,
     };
     setBtSettings(next);
     await saveBookmarkTableSettings(next);
     setBtFeedback({ message: t("settingsSaved"), kind: "success" });
+    if (enabling) {
+      void chrome.runtime
+        .sendMessage({ type: "backfillBookmarkTableAi" })
+        .then(() => refreshCloudAiAndSyncState(savedSettings, next))
+        .catch(() => undefined);
+    }
+  }
+
+  async function bindSelfHostedCloudAiToken() {
+    const candidateToken = cloudAiTokenDraft.trim();
+    if (!ready || btBusy || !isConnected || !btSettings.enabled || !candidateToken) return;
+    setBtBusy(true);
+    setBtFeedback({ message: "" });
+    try {
+      await requestInstancePermission(OFFICIAL_CLOUD_AI_ORIGIN);
+      const status = await fetchCloudAiCreditsStatus(savedSettings, fetch, {
+        cloudAiToken: candidateToken,
+      });
+      if (!status.supported) {
+        throw new Error(
+          status.reason === "unauthorized" ? t("authTokenInvalid") : t("connectionFailed"),
+        );
+      }
+      const next: BookmarkTableSettings = {
+        ...btSettings,
+        cloudAiToken: candidateToken,
+        cloudAiEnabled: true,
+      };
+      await saveBookmarkTableSettings(next);
+      setBtSettings(next);
+      setCloudAiStatus(status);
+      setCloudAiTokenDraft("");
+      setEditingCloudAiToken(false);
+      setBtFeedback({ message: t("settingsSaved"), kind: "success" });
+      void chrome.runtime
+        .sendMessage({ type: "backfillBookmarkTableAi" })
+        .then(() => refreshCloudAiAndSyncState(savedSettings, next))
+        .catch(() => undefined);
+    } catch (error) {
+      setBtFeedback({
+        message: error instanceof Error ? error.message : t("connectionFailed"),
+        kind: "error",
+      });
+    } finally {
+      setBtBusy(false);
+    }
+  }
+
+  async function unlinkSelfHostedCloudAiToken() {
+    if (!ready || btBusy) return;
+    const next: BookmarkTableSettings = {
+      ...btSettings,
+      cloudAiToken: "",
+      cloudAiEnabled: false,
+    };
+    await saveBookmarkTableSettings(next);
+    await saveStoredCloudAccountProfile("cloud_ai", null);
+    setCloudAiProfile(null);
+    setBtSettings(next);
+    setCloudAiTokenDraft("");
+    setEditingCloudAiToken(false);
+    await refreshCloudAiAndSyncState(savedSettings, next);
   }
 
   async function copy() {
@@ -438,9 +616,80 @@ export function Options() {
           </button>
         </label>
       </div>
-      <form id="settings-form" onSubmit={event => void saveConnection(event)} className="mt-4">
-        <fieldset disabled={!ready || busy} className="space-y-4">
-          {useSelfHosted && (
+      {!useSelfHosted && isConnected && isOfficialCloud ? (
+        <div className="mt-4 space-y-3">
+          <ConnectedCloudAccountCard
+            profile={
+              primaryProfile ?? {
+                email: "",
+                displayName: "EdgeEver Cloud",
+                avatarUrl: null,
+              }
+            }
+            planCode={cloudAiStatus?.supported ? cloudAiStatus.planCode : undefined}
+            busy={busy || oauthBusy}
+            onSignOut={() => void disconnect()}
+          />
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none hover:text-foreground">
+              {t("manualApiTokenAdvancedToggle")}
+            </summary>
+            <form id="settings-form" onSubmit={event => void saveConnection(event)} className="mt-3">
+              <fieldset disabled={!ready || busy} className="space-y-3">
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[13px] font-semibold text-foreground" htmlFor="token">API Token</label>
+                    <a id="get-api-token" href={tokenSettingsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline decoration-border underline-offset-4 transition hover:text-foreground">
+                      <span>{t("getApiToken")}</span>
+                      <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
+                    </a>
+                  </div>
+                  <Input id="token" type="password" placeholder={t("tokenPlaceholder")} required value={token} onChange={event => setToken(event.target.value)} />
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button id="test" type="button" variant="outline" onClick={() => void testCurrent()}>{t("testConnection")}</Button>
+                  <Button id="save" type="submit">{t("saveSettings")}</Button>
+                </div>
+              </fieldset>
+            </form>
+          </details>
+        </div>
+      ) : !useSelfHosted ? (
+        <div className="mt-4 space-y-3">
+          <p className="text-xs leading-5 text-muted-foreground">{t("cloudOAuthSignInHint")}</p>
+          <CloudOAuthSignInButtons
+            idPrefix="primary-cloud"
+            busy={!ready || busy || oauthBusy}
+            primaryLabel={t("cloudOAuthSignInButton")}
+            onSignIn={provider => void startCloudOAuth("primary_connection", provider)}
+          />
+          <details className="pt-1 text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none hover:text-foreground">
+              {t("manualApiTokenFallbackToggle")}
+            </summary>
+            <form id="settings-form" onSubmit={event => void saveConnection(event)} className="mt-3">
+              <fieldset disabled={!ready || busy} className="space-y-3">
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[13px] font-semibold text-foreground" htmlFor="token">API Token</label>
+                    <a id="get-api-token" href={tokenSettingsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline decoration-border underline-offset-4 transition hover:text-foreground">
+                      <span>{t("getApiToken")}</span>
+                      <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
+                    </a>
+                  </div>
+                  <Input id="token" type="password" placeholder={t("tokenPlaceholder")} required value={token} onChange={event => setToken(event.target.value)} />
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button id="test" type="button" variant="outline" onClick={() => void testCurrent()}>{t("testConnection")}</Button>
+                  <Button id="save" type="submit">{t("saveSettings")}</Button>
+                </div>
+              </fieldset>
+            </form>
+          </details>
+        </div>
+      ) : (
+        <form id="settings-form" onSubmit={event => void saveConnection(event)} className="mt-4">
+          <fieldset disabled={!ready || busy} className="space-y-4">
             <label className="grid gap-2 text-[13px] font-semibold" htmlFor="instance-url">
               {t("instanceAddress")}
               <Input
@@ -452,57 +701,36 @@ export function Options() {
                 onChange={event => setCustomInstanceUrl(event.target.value)}
               />
             </label>
-          )}
-          <div className="grid gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[13px] font-semibold" htmlFor="token">
-                API Token
-              </label>
-              <a
-                id="get-api-token"
-                href={tokenSettingsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline decoration-border underline-offset-4 transition hover:text-foreground"
-              >
-                <span>{t("getApiToken")}</span>
-                <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
-              </a>
+            <div className="grid gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[13px] font-semibold" htmlFor="token">API Token</label>
+                <a id="get-api-token" href={tokenSettingsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline decoration-border underline-offset-4 transition hover:text-foreground">
+                  <span>{t("getApiToken")}</span>
+                  <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
+                </a>
+              </div>
+              <Input id="token" type="password" placeholder={t("tokenPlaceholder")} required value={token} onChange={event => setToken(event.target.value)} />
             </div>
-            <Input
-              id="token"
-              type="password"
-              placeholder={t("tokenPlaceholder")}
-              required
-              value={token}
-              onChange={event => setToken(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div>
-              {isConnected && (
-                <Button
-                  id="disconnect"
-                  type="button"
-                  variant="ghost"
-                  className="h-auto min-h-9 whitespace-normal"
-                  onClick={() => void disconnect()}
-                >
-                  {t("disconnectInstance")}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div>
+                {isConnected && (
+                  <Button id="disconnect" type="button" variant="ghost" className="h-auto min-h-9 whitespace-normal" onClick={() => void disconnect()}>
+                    {t("disconnectInstance")}
+                  </Button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button id="test" type="button" className="h-auto min-h-9 whitespace-normal" variant="outline" onClick={() => void testCurrent()}>
+                  {t("testConnection")}
                 </Button>
-              )}
+                <Button id="save" type="submit" className="h-auto min-h-9 whitespace-normal">
+                  {t("saveSettings")}
+                </Button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button id="test" type="button" className="h-auto min-h-9 whitespace-normal" variant="outline" onClick={() => void testCurrent()}>
-                {t("testConnection")}
-              </Button>
-              <Button id="save" type="submit" className="h-auto min-h-9 whitespace-normal">
-                {t("saveSettings")}
-              </Button>
-            </div>
-          </div>
-        </fieldset>
-      </form>
+          </fieldset>
+        </form>
+      )}
       <Status {...feedback} busy={busy} />
     </section>
 
@@ -540,161 +768,34 @@ export function Options() {
       <Status {...prefFeedback} id="preferences-status" />
     </section>
 
-    <section aria-labelledby="bookmark-table-title" className="mt-4 rounded-xl border border-border bg-card p-4 sm:p-[22px]">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 id="bookmark-table-title" className="text-sm font-semibold text-foreground">{t("bookmarkTableSectionTitle")}</h2>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">{t("bookmarkTableSectionDesc")}</p>
-        </div>
-        {isConnected && btSettings.enabled && btSettings.tableMemoId && (
-          <a
-            id="options-open-bookmark-table"
-            href={`${normalizeInstanceUrl(savedSettings.instanceUrl)}/?memo=${encodeURIComponent(btSettings.tableMemoId)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline decoration-border underline-offset-4 transition hover:text-foreground"
-          >
-            <span>{t("openBookmarkTable")}</span>
-            <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
-          </a>
-        )}
-      </div>
-
-      <div className="mt-4 space-y-4 border-t border-border/70 pt-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[13px] font-semibold text-foreground">{t("bookmarkTableEnableLabel")}</div>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t("bookmarkTableEnableHint")}</p>
-          </div>
-          <button
-            id="bookmark-table-enable-toggle"
-            type="button"
-            role="switch"
-            aria-checked={btSettings.enabled}
-            disabled={!ready || busy || btBusy || !isConnected}
-            onClick={() => void toggleBookmarkTableEnabled()}
-            className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35 disabled:cursor-not-allowed disabled:opacity-50 ${
-              btSettings.enabled ? "border-foreground bg-foreground" : "border-border bg-muted"
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`pointer-events-none block size-3.5 rounded-full bg-card transition-transform ${
-                btSettings.enabled ? "translate-x-[18px]" : "translate-x-[2px] ring-1 ring-border/70"
-              }`}
-            />
-          </button>
-        </div>
-
-        {btSettings.enabled && (
-          <>
-            <div className="flex items-start justify-between gap-3 border-t border-border/60 pt-3.5">
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold text-foreground">{t("bookmarkBrowserSyncLabel")}</div>
-                <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t("bookmarkBrowserSyncHint")}</p>
-                {btSettings.browserSyncEnabled && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Button
-                      id="bookmark-sync-now"
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={btBusy || !isConnected}
-                      onClick={() => void runManualBookmarkSync()}
-                      className="h-7 gap-1.5 px-2.5 text-xs"
-                    >
-                      <RefreshCw aria-hidden="true" className={`size-3 ${btBusy ? "animate-spin" : ""}`} />
-                      <span>{t("bookmarkSyncNow")}</span>
-                    </Button>
-                    {btSyncState?.lastSyncSummary && (
-                      <span className="text-[11.5px] text-muted-foreground">
-                        {t("bookmarkSyncSummary", [
-                          String(btSyncState.lastSyncSummary.totalBrowserBookmarks),
-                          String(btSyncState.lastSyncSummary.added),
-                          String(btSyncState.lastSyncSummary.updated),
-                          String(btSyncState.lastSyncSummary.removed),
-                        ])}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-              <button
-                id="bookmark-browser-sync-toggle"
-                type="button"
-                role="switch"
-                aria-checked={btSettings.browserSyncEnabled}
-                disabled={!ready || busy || btBusy || !isConnected}
-                onClick={() => void toggleBrowserBookmarkMirrorSync()}
-                className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35 disabled:cursor-not-allowed disabled:opacity-50 ${
-                  btSettings.browserSyncEnabled ? "border-foreground bg-foreground" : "border-border bg-muted"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none block size-3.5 rounded-full bg-card transition-transform ${
-                    btSettings.browserSyncEnabled ? "translate-x-[18px]" : "translate-x-[2px] ring-1 ring-border/70"
-                  }`}
-                />
-              </button>
-            </div>
-
-            <div className="flex items-start justify-between gap-3 border-t border-border/60 pt-3.5">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] font-semibold text-foreground">{t("bookmarkCloudAiLabel")}</span>
-                  {cloudAiStatus?.supported && (
-                    <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
-                      {t("bookmarkCloudAiCreditsBadge", String(cloudAiStatus.balance))}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                  {cloudAiStatus && !cloudAiStatus.supported && cloudAiStatus.reason === "self_hosted_or_unavailable"
-                    ? t("bookmarkCloudAiSelfHostedHint")
-                    : t("bookmarkCloudAiHint")}
-                </p>
-                {cloudAiStatus?.supported && (
-                  <a
-                    id="bookmark-buy-ai-credits"
-                    href={cloudAiStatus.upgradeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline decoration-border underline-offset-4 transition hover:text-foreground"
-                  >
-                    <span>{t("bookmarkGetAiCredits")}</span>
-                    <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
-                  </a>
-                )}
-              </div>
-              <button
-                id="bookmark-cloud-ai-toggle"
-                type="button"
-                role="switch"
-                aria-checked={Boolean(cloudAiStatus?.supported && btSettings.cloudAiEnabled)}
-                disabled={!ready || busy || btBusy || !isConnected || !cloudAiStatus?.supported}
-                onClick={() => void toggleBookmarkCloudAi()}
-                className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/35 disabled:cursor-not-allowed disabled:opacity-50 ${
-                  cloudAiStatus?.supported && btSettings.cloudAiEnabled
-                    ? "border-foreground bg-foreground"
-                    : "border-border bg-muted"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none block size-3.5 rounded-full bg-card transition-transform ${
-                    cloudAiStatus?.supported && btSettings.cloudAiEnabled
-                      ? "translate-x-[18px]"
-                      : "translate-x-[2px] ring-1 ring-border/70"
-                  }`}
-                />
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-      <Status {...btFeedback} id="bookmark-table-status" busy={btBusy} />
-    </section>
+    <BookmarkTableOptionsCard
+      ready={ready}
+      busy={busy}
+      btBusy={btBusy}
+      oauthBusy={oauthBusy}
+      backfillBusy={backfillBusy}
+      isConnected={isConnected}
+      isOfficialCloud={isOfficialCloud}
+      instanceUrl={savedSettings.instanceUrl}
+      highlightBookmarkSection={highlightBookmarkSection}
+      btSettings={btSettings}
+      btSyncState={btSyncState}
+      btFeedback={btFeedback}
+      cloudAiStatus={cloudAiStatus}
+      cloudAiProfile={cloudAiProfile}
+      cloudAiTokenDraft={cloudAiTokenDraft}
+      editingCloudAiToken={editingCloudAiToken}
+      onChangeCloudAiTokenDraft={setCloudAiTokenDraft}
+      onSetEditingCloudAiToken={setEditingCloudAiToken}
+      onEnableBookmarkTable={() => void enableBookmarkTable()}
+      onToggleBrowserBookmarkMirrorSync={() => void toggleBrowserBookmarkMirrorSync()}
+      onRunManualBookmarkSync={() => void runManualBookmarkSync()}
+      onToggleBookmarkCloudAi={() => void toggleBookmarkCloudAi()}
+      onStartSelfHostedAiOAuth={provider => void startCloudOAuth("self_hosted_ai", provider)}
+      onBindSelfHostedCloudAiToken={() => void bindSelfHostedCloudAiToken()}
+      onUnlinkSelfHostedCloudAiToken={() => void unlinkSelfHostedCloudAiToken()}
+      onRunManualAiBackfill={() => void runManualAiBackfill()}
+    />
 
     <section aria-labelledby="platforms-title" className="mt-6">
       <h2 id="platforms-title" className="text-base font-semibold">{t("adaptedPlatformsTitle")}</h2>

@@ -22,6 +22,17 @@
     "default_popup": "popup.html"
   },
   "options_page": "options.html",
+  "web_accessible_resources": [
+    {
+      "resources": ["options.html"],
+      "matches": [
+        "https://app.edgeever.app/*",
+        "https://accounts.google.com/*",
+        "https://github.com/*",
+        "https://appleid.apple.com/*"
+      ]
+    }
+  ],
   "content_scripts": [
     {
       "matches": [

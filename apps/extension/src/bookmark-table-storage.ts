@@ -14,6 +14,9 @@ export interface BookmarkTableSettings {
   notebookId: string;
   browserSyncEnabled: boolean;
   cloudAiEnabled: boolean;
+  cloudAiToken?: string;
+  aiPromptDismissed?: boolean;
+  backlogPromptDismissed?: boolean;
 }
 
 export const DEFAULT_BOOKMARK_TABLE_SETTINGS: BookmarkTableSettings = {
@@ -22,6 +25,9 @@ export const DEFAULT_BOOKMARK_TABLE_SETTINGS: BookmarkTableSettings = {
   notebookId: "",
   browserSyncEnabled: false,
   cloudAiEnabled: false,
+  cloudAiToken: "",
+  aiPromptDismissed: false,
+  backlogPromptDismissed: false,
 };
 
 export interface BrowserBookmarkTreeNode {
@@ -51,6 +57,7 @@ export interface BookmarkSyncErrorInfo {
 export interface BookmarkSyncLocalState {
   nodes: Record<string, IndexedBrowserBookmarkNode>;
   aiClassifiedIds: Record<string, true>;
+  unclassifiedCount?: number;
   lastSyncAt: string | null;
   lastSyncSummary: {
     totalBrowserBookmarks: number;
@@ -83,6 +90,9 @@ export function normalizeBookmarkTableSettings(raw: unknown): BookmarkTableSetti
     notebookId: typeof obj.notebookId === "string" ? obj.notebookId.trim() : "",
     browserSyncEnabled: obj.browserSyncEnabled === true,
     cloudAiEnabled: obj.cloudAiEnabled === true,
+    cloudAiToken: typeof obj.cloudAiToken === "string" ? obj.cloudAiToken.trim() : "",
+    aiPromptDismissed: obj.aiPromptDismissed === true,
+    backlogPromptDismissed: obj.backlogPromptDismissed === true,
   };
 }
 
@@ -105,6 +115,7 @@ export function createEmptyBookmarkSyncState(): BookmarkSyncLocalState {
   return {
     nodes: {},
     aiClassifiedIds: {},
+    unclassifiedCount: 0,
     lastSyncAt: null,
     lastSyncSummary: null,
     lastError: null,
@@ -129,6 +140,10 @@ export async function getBookmarkSyncLocalState(
     nodes: obj.nodes && typeof obj.nodes === "object" ? obj.nodes : {},
     aiClassifiedIds:
       obj.aiClassifiedIds && typeof obj.aiClassifiedIds === "object" ? obj.aiClassifiedIds : {},
+    unclassifiedCount:
+      typeof obj.unclassifiedCount === "number" && Number.isFinite(obj.unclassifiedCount)
+        ? Math.max(0, Math.trunc(obj.unclassifiedCount))
+        : 0,
     lastSyncAt: typeof obj.lastSyncAt === "string" ? obj.lastSyncAt : null,
     lastSyncSummary: obj.lastSyncSummary ?? null,
     lastError: obj.lastError ?? null,

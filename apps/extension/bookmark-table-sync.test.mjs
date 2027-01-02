@@ -10,9 +10,12 @@ import {
   createBookmarkTableSeed,
 } from "./src/bookmark-table-schema";
 import {
+  backfillBookmarkTableWithCloudAi,
+  getBookmarkSyncLocalState,
   saveTabToBookmarkTable,
   syncBrowserBookmarksToTable,
 } from "./src/bookmark-table-sync";
+import { fetchCloudAiCreditsStatus } from "./src/bookmark-cloud-ai";
 
 function createInMemoryChromeStorage() {
   const store = new Map();
@@ -49,6 +52,7 @@ function createFakeEdgeEverTableBackend() {
   let forceConflictOnce = false;
   let aiBalance = 100;
   let operationsBatches = 0;
+  const classifyRequests = [];
 
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(String(input));
@@ -57,6 +61,20 @@ function createFakeEdgeEverTableBackend() {
 
     if (url.pathname === "/api/v1/notebooks" && method === "GET") {
       return Response.json({ notebooks: [{ id: "nb_inbox", name: "Inbox", slug: "inbox" }] });
+    }
+
+    if (url.pathname === "/api/v1/memos" && method === "GET") {
+      const tag = url.searchParams.get("tag");
+      const list = Array.from(memos.values())
+        .filter((entry) => !tag || entry.tags.includes(tag))
+        .map((entry) => ({
+          id: entry.id,
+          notebookId: entry.notebookId,
+          title: entry.title,
+          tags: entry.tags,
+          revision: entry.revision,
+        }));
+      return Response.json({ memos: list, nextCursor: null });
     }
 
     if (url.pathname === "/api/v1/memos" && method === "POST") {
@@ -69,6 +87,7 @@ function createFakeEdgeEverTableBackend() {
         id,
         notebookId: body.notebookId,
         title: body.title,
+        tags: Array.isArray(body.tags) ? body.tags : [],
         revision: 1,
         doc,
       });
@@ -154,7 +173,22 @@ function createFakeEdgeEverTableBackend() {
       });
     }
 
+    if (url.pathname === "/api/v1/cloud/ai/credits" && method === "GET") {
+      return Response.json({
+        available: true,
+        gatewayConfigured: true,
+        planCode: "free",
+        balance: aiBalance,
+        includedBalance: aiBalance,
+        purchasedBalance: 0,
+        topupAvailable: true,
+        topupPackCredits: 5000,
+        upgradeUrl: "https://app.edgeever.app/_cloud/billing?buy=ai_credits",
+      });
+    }
+
     if (url.pathname === "/api/v1/cloud/ai/bookmark-classify" && method === "POST") {
+      classifyRequests.push(structuredClone(body));
       if (aiBalance <= 0) {
         return Response.json(
           {
@@ -196,6 +230,7 @@ function createFakeEdgeEverTableBackend() {
       aiBalance = n;
     },
     getOperationsBatches: () => operationsBatches,
+    classifyRequests,
   };
 }
 
@@ -446,6 +481,260 @@ describe("Bookmark multi-dimensional table schema, rules, and mirror sync", () =
       expect(sync5.error?.code).toBe("ai_credits_exhausted");
       expect(sync5.error?.upgradeUrl).toContain("/_cloud/billing?buy=ai_credits");
       expect(tableEntry.doc.records).toHaveLength(57);
+    } finally {
+      globalThis.chrome = prevChrome;
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("self-hosted instance stores bookmark table on self-hosted server while charging AI credits on EdgeEver Cloud via cloudAiToken and backfilling existing rows", async () => {
+    const { storage } = createInMemoryChromeStorage();
+    const prevChrome = globalThis.chrome;
+    const originalFetch = globalThis.fetch;
+    const selfHostedBackend = createFakeEdgeEverTableBackend();
+    const cloudAiBackend = createFakeEdgeEverTableBackend();
+    cloudAiBackend.setAiBalance(50);
+
+    const routedFetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      const auth = init?.headers?.Authorization ?? init?.headers?.authorization ?? "";
+      if (url.startsWith("https://app.edgeever.app/")) {
+        expect(auth).toBe("Bearer tok_cloud_credits_999");
+        return cloudAiBackend.fetchImpl(input, init);
+      }
+      expect(url.startsWith("https://notes.my-nas.local/")).toBe(true);
+      expect(auth).toBe("Bearer tok_selfhosted_nas");
+      return selfHostedBackend.fetchImpl(input, init);
+    };
+
+    globalThis.fetch = routedFetch;
+    globalThis.chrome = {
+      i18n: { getMessage: (k) => k, getUILanguage: () => "zh-CN" },
+      storage,
+    };
+
+    try {
+      const selfHostedSettings = {
+        instanceUrl: "https://notes.my-nas.local",
+        token: "tok_selfhosted_nas",
+        notebookId: "nb_inbox",
+        defaultCaptureMode: "clip",
+      };
+
+      // Unbound self-hosted prompts for Cloud AI token
+      const unboundStatus = await fetchCloudAiCreditsStatus(selfHostedSettings, routedFetch, {
+        cloudAiToken: "",
+      });
+      expect(unboundStatus).toEqual({
+        supported: false,
+        reason: "self_hosted_needs_cloud_token",
+      });
+
+      // First mirror 2 bookmarks onto self-hosted NAS BEFORE binding Cloud AI
+      let btSettings = {
+        enabled: true,
+        tableMemoId: "",
+        notebookId: "nb_inbox",
+        browserSyncEnabled: true,
+        cloudAiEnabled: false,
+        cloudAiToken: "",
+      };
+      const tree = [
+        {
+          id: "0",
+          title: "",
+          children: [
+            {
+              id: "1",
+              title: "Bookmarks",
+              children: [
+                { id: "b1", title: "Cloudflare Workers", url: "https://developers.cloudflare.com/workers/" },
+                { id: "b2", title: "Linear Issue Tracker", url: "https://linear.app/features" },
+              ],
+            },
+          ],
+        },
+      ];
+      const initialSync = await syncBrowserBookmarksToTable({
+        settings: selfHostedSettings,
+        btSettings,
+        getTree: async () => tree,
+        fetchImpl: routedFetch,
+        locale: "zh_CN",
+      });
+      expect(initialSync.ok).toBe(true);
+      expect(initialSync.stats.added).toBe(2);
+      expect(initialSync.stats.aiClassified).toBe(0);
+
+      // Now bind EdgeEver Cloud AI token & backfill existing self-hosted rows!
+      btSettings = {
+        ...btSettings,
+        tableMemoId: initialSync.tableMemoId,
+        cloudAiToken: "tok_cloud_credits_999",
+        cloudAiEnabled: true,
+      };
+      const boundStatus = await fetchCloudAiCreditsStatus(selfHostedSettings, routedFetch, btSettings);
+      expect(boundStatus.supported).toBe(true);
+      if (boundStatus.supported) {
+        expect(boundStatus.mode).toBe("self_hosted_cloud_token");
+        expect(boundStatus.balance).toBe(50);
+      }
+
+      const backfill = await backfillBookmarkTableWithCloudAi({
+        settings: selfHostedSettings,
+        btSettings,
+        fetchImpl: routedFetch,
+        locale: "zh_CN",
+      });
+      expect(backfill.ok).toBe(true);
+      expect(backfill.aiClassified).toBe(2);
+
+      // Verify bookmarks live on self-hosted NAS with AI summaries written back, while Cloud balance dropped 50 -> 48!
+      const nasTable = selfHostedBackend.memos.get(initialSync.tableMemoId);
+      expect(nasTable.doc.records).toHaveLength(2);
+      expect(nasTable.doc.records.every((r) => String(r.cells[BOOKMARK_TABLE_FIELD_IDS.summary]).startsWith("AI 归纳:"))).toBe(true);
+      expect(cloudAiBackend.memos.size).toBe(0); // Zero notes created on Cloud!
+
+      const afterStatus = await fetchCloudAiCreditsStatus(selfHostedSettings, routedFetch, btSettings);
+      expect(afterStatus.supported && afterStatus.balance).toBe(48);
+    } finally {
+      globalThis.chrome = prevChrome;
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("discovers existing account bookmark table across multiple browsers, tracks unclassifiedCount backlog, and forwards live DOM snippet", async () => {
+    const browserAStorage = createInMemoryChromeStorage();
+    const browserBStorage = createInMemoryChromeStorage();
+    const prevChrome = globalThis.chrome;
+    const originalFetch = globalThis.fetch;
+    const backend = createFakeEdgeEverTableBackend();
+    backend.setAiBalance(3);
+
+    const settings = {
+      instanceUrl: "https://app.edgeever.app",
+      token: "eec1.ten_1.tok_shared_account",
+      notebookId: "nb_inbox",
+      defaultCaptureMode: "clip",
+    };
+
+    globalThis.fetch = backend.fetchImpl;
+    try {
+      // 1. Browser A (Chrome) creates & syncs 2 bookmarks with Cloud AI ON (balance 3 -> 1)
+      globalThis.chrome = {
+        i18n: { getMessage: (k) => k, getUILanguage: () => "zh-CN" },
+        storage: browserAStorage.storage,
+      };
+      const syncA = await syncBrowserBookmarksToTable({
+        settings,
+        btSettings: {
+          enabled: true,
+          tableMemoId: "",
+          notebookId: "nb_inbox",
+          browserSyncEnabled: true,
+          cloudAiEnabled: true,
+          cloudAiToken: "",
+        },
+        getTree: async () => [
+          {
+            id: "0",
+            title: "",
+            children: [
+              {
+                id: "1",
+                title: "Bar",
+                children: [
+                  { id: "a1", title: "Shared Tool", url: "https://shared.example.com/app" },
+                  { id: "a2", title: "Chrome Only Tool", url: "https://chrome-only.example.com" },
+                ],
+              },
+            ],
+          },
+        ],
+        fetchImpl: backend.fetchImpl,
+        locale: "zh_CN",
+      });
+      expect(syncA.ok).toBe(true);
+      expect(backend.memos.size).toBe(1);
+      expect(syncA.stats.aiClassified).toBe(2);
+
+      // 2. Browser B (Edge / Firefox, fresh empty storage!) connects to the same account:
+      //    - Discovers Browser A's tableMemoId instead of creating a duplicate table
+      //    - Keeps Browser A's exclusive row (Chrome Only Tool) intact
+      //    - Skips re-charging AI credits for Shared Tool (already has AI summary)
+      //    - Classifies 1 of Browser B's 2 new bookmarks with the last 1 credit, leaving unclassifiedCount = 1
+      globalThis.chrome = {
+        i18n: { getMessage: (k) => k, getUILanguage: () => "zh-CN" },
+        storage: browserBStorage.storage,
+      };
+      const syncB = await syncBrowserBookmarksToTable({
+        settings,
+        btSettings: {
+          enabled: true,
+          tableMemoId: "",
+          notebookId: "nb_inbox",
+          browserSyncEnabled: true,
+          cloudAiEnabled: true,
+          cloudAiToken: "",
+        },
+        getTree: async () => [
+          {
+            id: "0",
+            title: "",
+            children: [
+              {
+                id: "1",
+                title: "Favorites",
+                children: [
+                  { id: "b_shared", title: "Shared Tool", url: "https://shared.example.com/app" },
+                  { id: "b_new_1", title: "Edge Exclusive 1", url: "https://edge1.example.com" },
+                  { id: "b_new_2", title: "Edge Exclusive 2", url: "https://edge2.example.com" },
+                ],
+              },
+            ],
+          },
+        ],
+        fetchImpl: backend.fetchImpl,
+        locale: "zh_CN",
+      });
+
+      expect(syncB.ok).toBe(true);
+      expect(syncB.tableMemoId).toBe(syncA.tableMemoId);
+      expect(backend.memos.size).toBe(1);
+      expect(syncB.stats.aiClassified).toBe(1);
+
+      const sharedTable = backend.memos.get(syncA.tableMemoId);
+      expect(sharedTable.doc.records).toHaveLength(4);
+
+      const stateB = await getBookmarkSyncLocalState(settings.instanceUrl, syncB.tableMemoId);
+      expect(stateB.unclassifiedCount).toBe(1);
+
+      // 3. Top up credits and save a logged-in page with live DOM snippet -> snippet forwarded to Cloud AI
+      backend.setAiBalance(10);
+      backend.classifyRequests.length = 0;
+      const savedTab = await saveTabToBookmarkTable({
+        settings,
+        btSettings: {
+          enabled: true,
+          tableMemoId: syncB.tableMemoId,
+          notebookId: "nb_inbox",
+          browserSyncEnabled: true,
+          cloudAiEnabled: true,
+          cloudAiToken: "",
+        },
+        tab: {
+          url: "https://intranet.example.com/rfc/2027-architecture",
+          title: "2027 Unified Sync RFC",
+        },
+        snippet: "Internal RFC describing CRDT delta compaction and DO hibernation budgets.",
+        fetchImpl: backend.fetchImpl,
+        locale: "zh_CN",
+      });
+      expect(savedTab.summary).toContain("AI 归纳:");
+      expect(backend.classifyRequests).toHaveLength(1);
+      expect(backend.classifyRequests[0].items[0].snippet).toBe(
+        "Internal RFC describing CRDT delta compaction and DO hibernation budgets.",
+      );
     } finally {
       globalThis.chrome = prevChrome;
       globalThis.fetch = originalFetch;

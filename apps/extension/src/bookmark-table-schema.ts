@@ -15,6 +15,8 @@ import {
   type BookmarkKindKey,
 } from "./bookmark";
 
+export const BOOKMARK_TABLE_MEMO_TAG = "bookmarks-table";
+
 export const BOOKMARK_TABLE_FIELD_IDS = {
   title: "fld_title",
   url: "fld_url",
@@ -367,7 +369,7 @@ export function createBookmarkTableSeed(locale: BookmarkTableLocale = resolveBoo
   return {
     title: pack.tableTitle,
     contentMarkdown: serializeTableDocument(withViews),
-    tags: ["web-clip", "bookmarks-table"],
+    tags: ["web-clip", BOOKMARK_TABLE_MEMO_TAG],
     document: withViews,
   };
 }

@@ -977,7 +977,7 @@
     "message": "Tabela wielowymiarowa zakładek"
   },
   "bookmarkTableSectionDesc": {
-    "message": "Gromadź szybkie linki i zakładki przeglądarki w jednej uporządkowanej tabeli zamiast pojedynczych notatek."
+    "message": "Automatycznie synchronizuj tysiące zakładek przeglądarki w jednej tabeli z kategoryzacją AI — łatwe wyszukiwanie i udostępnianie jako katalog linków."
   },
   "bookmarkTableEnableLabel": {
     "message": "Włącz tabelę zakładek"
@@ -991,8 +991,11 @@
   "bookmarkBrowserSyncLabel": {
     "message": "Automatyczna synchronizacja zakładek przeglądarki"
   },
+  "bookmarkRecommendedBadge": {
+    "message": "Polecane"
+  },
   "bookmarkBrowserSyncHint": {
-    "message": "Importuje zakładki i odzwierciedla dodawanie, przenoszenie oraz usuwanie (wiersze zapisane z okna rozszerzenia są chronione)."
+    "message": "Automatycznie synchronizuje zakładki przeglądarki z tabelą wielowymiarową."
   },
   "bookmarkPermissionDenied": {
     "message": "Nie przyznano uprawnień do zakładek przeglądarki."
@@ -1007,15 +1010,114 @@
     "message": "Zsynchronizowano $1 zakładek (+$2 dodano, $3 zmieniono, -$4 usunięto)"
   },
   "bookmarkCloudAiLabel": {
-    "message": "Automatyczna kategoryzacja AI nowych zakładek"
+    "message": "Inteligentna kategoryzacja AI zakładek"
   },
   "bookmarkCloudAiHint": {
-    "message": "Używa kredytów AI EdgeEver Cloud (1 kredyt za zakładkę) do nadawania kategorii i krótkiego opisu."
+    "message": "Używa kredytów AI EdgeEver Cloud (1 pkt/zakładkę) do kategoryzacji i krótkich opisów istniejących oraz nowych zakładek."
   },
   "bookmarkCloudAiCreditsBadge": {
     "message": "Pozostało $1 pkt"
   },
+  "bookmarkCloudAiFreeGiftBadge": {
+    "message": "100 pkt gratis"
+  },
   "bookmarkCloudAiSelfHostedHint": {
-    "message": "Wbudowana kategoryzacja AI wymaga kredytów EdgeEver Cloud. W wersji self-hosted połącz lokalnego agenta AI przez EdgeEver MCP."
+    "message": "W wersji self-hosted możesz połączyć token EdgeEver Cloud (100 darmowych punktów na start), zachowując wszystkie dane na własnym serwerze."
+  },
+  "bookmarkCloudAiSelfHostedBindHint": {
+    "message": "Zaloguj się do EdgeEver Cloud, aby kategoryzować zakładki przez AI (100 darmowych punktów na start, możliwość zakupu pakietów; dane pozostają w 100% na Twoim serwerze)."
+  },
+  "bookmarkCloudAiGetFreeTokenLink": {
+    "message": "Odbierz 100 darmowych punktów i token API w EdgeEver Cloud"
+  },
+  "bookmarkCloudAiTokenPlaceholder": {
+    "message": "Wklej token API EdgeEver Cloud"
+  },
+  "bookmarkCloudAiBindButton": {
+    "message": "Połącz i włącz"
+  },
+  "bookmarkCloudAiChangeToken": {
+    "message": "Zmień token Cloud"
+  },
+  "bookmarkCloudAiUnlinkToken": {
+    "message": "Odłącz"
+  },
+  "bookmarkPopupAiPromptTitle": {
+    "message": "Włącz kategoryzację AI"
+  },
+  "bookmarkPopupAiCloudDesc": {
+    "message": "Automatycznie generuj kategorie i krótkie opisy zakładek (1 pkt/szt.)."
+  },
+  "bookmarkPopupAiSelfHostedDesc": {
+    "message": "Połącz punkty AI EdgeEver Cloud, zachowując zakładki na własnym serwerze."
+  },
+  "bookmarkPopupAiBindAction": {
+    "message": "Połącz Cloud AI"
+  },
+  "bookmarkPopupAiDismiss": {
+    "message": "Ukryj (dostępne w Ustawieniach)"
+  },
+  "bookmarkPopupPromptTitle": {
+    "message": "Włącz tabelę zakładek"
+  },
+  "bookmarkPopupPromptDesc": {
+    "message": "Automatycznie synchronizuj tysiące zakładek przeglądarki w jednej tabeli z kategoryzacją AI — łatwe wyszukiwanie i udostępnianie jako katalog linków. Gorąco polecamy!"
+  },
+  "bookmarkPopupPromptAction": {
+    "message": "Włącz"
+  },
+  "bookmarkPopupEnabling": {
+    "message": "Włączanie…"
+  },
+  "bookmarkTableEnabledBadge": {
+    "message": "Włączono"
+  },
+  "bookmarkPopupEnabledHint": {
+    "message": "Włączono tabelę zakładek (zarządzanie przeniesiono do Ustawień). Skonfiguruj synchronizację i AI."
+  },
+  "bookmarkPopupEnabledWithSyncHint": {
+    "message": "Włączono tabelę zakładek i synchronizację przeglądarki (zarządzanie w Ustawieniach). Możesz też włączyć kategoryzację AI."
+  },
+  "bookmarkPopupConfigureSyncAi": {
+    "message": "Skonfiguruj synchronizację i AI"
+  },
+  "bookmarkPopupConfigureAiOnly": {
+    "message": "Włącz kategoryzację AI"
+  },
+  "cloudOAuthConnectedStatus": {
+    "message": "Zalogowano i połączono z EdgeEver Cloud."
+  },
+  "cloudOAuthFailedStatus": {
+    "message": "Logowanie do EdgeEver Cloud nie powiodło się. Spróbuj ponownie."
+  },
+  "cloudOAuthSignInHint": {
+    "message": "Zaloguj się do EdgeEver Cloud jednym kliknięciem bez ręcznego kopiowania tokenów API."
+  },
+  "cloudOAuthSignInButton": {
+    "message": "Zaloguj się przez EdgeEver Cloud"
+  },
+  "manualApiTokenFallbackToggle": {
+    "message": "Lub wklej token API ręcznie"
+  },
+  "manualApiTokenAdvancedToggle": {
+    "message": "Zaawansowane: podgląd lub zmiana tokenu API"
+  },
+  "bookmarkCloudAiOAuthButton": {
+    "message": "Zaloguj się do EdgeEver Cloud (100 pkt gratis)"
+  },
+  "bookmarkCloudAiSwitchAccount": {
+    "message": "Zmień konto"
+  },
+  "bookmarkAiBackfilling": {
+    "message": "Kategoryzowanie istniejących zakładek przez AI…"
+  },
+  "bookmarkAiBacklogExhaustedPrompt": {
+    "message": "W tabeli pozostało $1 zakładek oczekujących na kategoryzację AI."
+  },
+  "bookmarkAiUnlockPackButton": {
+    "message": "Odblokuj 5 000 punktów, aby kontynuować"
+  },
+  "bookmarkAiBackfillRemainingButton": {
+    "message": "Sklasyfikuj przez AI pozostałe $1"
   }
 }

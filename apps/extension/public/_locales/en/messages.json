@@ -977,7 +977,7 @@
     "message": "Bookmark multi-dimensional table"
   },
   "bookmarkTableSectionDesc": {
-    "message": "Consolidate quick links and browser bookmarks into one structured table note instead of scattered single-link notes."
+    "message": "Automatically sync thousands of browser bookmarks into one table with smart AI categorization, unified search, and sharing as a link directory."
   },
   "bookmarkTableEnableLabel": {
     "message": "Enable bookmark table"
@@ -991,8 +991,11 @@
   "bookmarkBrowserSyncLabel": {
     "message": "Mirror browser bookmarks automatically"
   },
+  "bookmarkRecommendedBadge": {
+    "message": "Recommended"
+  },
   "bookmarkBrowserSyncHint": {
-    "message": "Imports existing browser bookmarks and mirrors new, moved, or deleted browser bookmarks (rows saved directly via the popup are preserved)."
+    "message": "Automatically mirrors your browser bookmarks into the bookmark table."
   },
   "bookmarkPermissionDenied": {
     "message": "Browser bookmarks permission was not granted."
@@ -1007,15 +1010,114 @@
     "message": "$1 bookmarks mirrored (+$2 added, $3 updated, -$4 removed)"
   },
   "bookmarkCloudAiLabel": {
-    "message": "AI auto-categorize new bookmarks"
+    "message": "Smart AI bookmark categorization"
   },
   "bookmarkCloudAiHint": {
-    "message": "Uses EdgeEver Cloud managed AI credits (1 credit per classified bookmark) to assign categories and concise summaries."
+    "message": "Uses EdgeEver Cloud managed AI credits (1 credit per bookmark) to assign categories and concise summaries for existing and new bookmarks."
   },
   "bookmarkCloudAiCreditsBadge": {
     "message": "$1 credits left"
   },
+  "bookmarkCloudAiFreeGiftBadge": {
+    "message": "100 free credits"
+  },
   "bookmarkCloudAiSelfHostedHint": {
-    "message": "Built-in one-click AI categorization requires EdgeEver Cloud AI credits. For self-hosted or custom models, connect a local AI Agent via EdgeEver MCP."
+    "message": "Self-hosted instances can connect an EdgeEver Cloud token (100 free starter credits + standalone packs) while keeping all notes and bookmarks on your own server."
+  },
+  "bookmarkCloudAiSelfHostedBindHint": {
+    "message": "Sign in to EdgeEver Cloud to AI-categorize your self-hosted bookmark table (100 free starter credits, standalone packs available; your notes and bookmarks stay 100% on your own server)."
+  },
+  "bookmarkCloudAiGetFreeTokenLink": {
+    "message": "Get 100 free credits & API token on EdgeEver Cloud"
+  },
+  "bookmarkCloudAiTokenPlaceholder": {
+    "message": "Paste EdgeEver Cloud API Token"
+  },
+  "bookmarkCloudAiBindButton": {
+    "message": "Connect & enable"
+  },
+  "bookmarkCloudAiChangeToken": {
+    "message": "Change Cloud Token"
+  },
+  "bookmarkCloudAiUnlinkToken": {
+    "message": "Disconnect"
+  },
+  "bookmarkPopupAiPromptTitle": {
+    "message": "Enable AI categorization"
+  },
+  "bookmarkPopupAiCloudDesc": {
+    "message": "Automatically generate categories and brief summaries for your bookmarks (1 credit/item)."
+  },
+  "bookmarkPopupAiSelfHostedDesc": {
+    "message": "Connect EdgeEver Cloud AI credits to auto-categorize bookmarks stored on your self-hosted server."
+  },
+  "bookmarkPopupAiBindAction": {
+    "message": "Connect Cloud AI"
+  },
+  "bookmarkPopupAiDismiss": {
+    "message": "Dismiss (available anytime in Settings)"
+  },
+  "bookmarkPopupPromptTitle": {
+    "message": "Enable bookmark table"
+  },
+  "bookmarkPopupPromptDesc": {
+    "message": "Automatically sync thousands of browser bookmarks into one table with smart AI categorization, unified search, and sharing as a link directory. Highly recommended!"
+  },
+  "bookmarkPopupPromptAction": {
+    "message": "Enable"
+  },
+  "bookmarkPopupEnabling": {
+    "message": "Enabling…"
+  },
+  "bookmarkTableEnabledBadge": {
+    "message": "Enabled"
+  },
+  "bookmarkPopupEnabledHint": {
+    "message": "Bookmark table enabled and moved to Settings. Set up browser bookmark sync and AI categorization anytime."
+  },
+  "bookmarkPopupEnabledWithSyncHint": {
+    "message": "Bookmark table and browser bookmark sync are enabled (moved to Settings). You can also enable AI categorization."
+  },
+  "bookmarkPopupConfigureSyncAi": {
+    "message": "Set up bookmark sync & AI"
+  },
+  "bookmarkPopupConfigureAiOnly": {
+    "message": "Enable AI categorization"
+  },
+  "cloudOAuthConnectedStatus": {
+    "message": "Signed in and connected to EdgeEver Cloud."
+  },
+  "cloudOAuthFailedStatus": {
+    "message": "EdgeEver Cloud sign-in could not be completed. Please try again."
+  },
+  "cloudOAuthSignInHint": {
+    "message": "Sign in to your EdgeEver Cloud workspace in one click without copying API tokens."
+  },
+  "cloudOAuthSignInButton": {
+    "message": "Sign in with EdgeEver Cloud"
+  },
+  "manualApiTokenFallbackToggle": {
+    "message": "Or paste an API token manually"
+  },
+  "manualApiTokenAdvancedToggle": {
+    "message": "Advanced: view or override API token"
+  },
+  "bookmarkCloudAiOAuthButton": {
+    "message": "Sign in to EdgeEver Cloud (100 free credits)"
+  },
+  "bookmarkCloudAiSwitchAccount": {
+    "message": "Switch account"
+  },
+  "bookmarkAiBackfilling": {
+    "message": "Categorizing existing bookmarks with AI…"
+  },
+  "bookmarkAiBacklogExhaustedPrompt": {
+    "message": "$1 bookmarks in your table are still waiting for AI categorization."
+  },
+  "bookmarkAiUnlockPackButton": {
+    "message": "Unlock 5,000 credits to continue"
+  },
+  "bookmarkAiBackfillRemainingButton": {
+    "message": "AI-categorize remaining $1 bookmarks"
   }
 }

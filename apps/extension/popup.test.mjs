@@ -388,13 +388,42 @@ test("popup switches secondary action between saveLinkOnly and saveToBookmarkTab
   let root;
   const sentMessages = [];
   try {
-    // 1. Default mode: disabled bookmark table -> shows saveLinkOnly
+    // 1. Default mode: disabled bookmark table -> shows saveLinkOnly + outer onboarding card
+    let persistedBt = null;
+    const requestedPermissions = [];
     await withChrome({
-      storage: { local: { get: async () => settings } },
-      permissions: { request: async () => true },
+      storage: {
+        local: {
+          get: async (query) => query === "bookmarkTableSettings" && persistedBt
+            ? { bookmarkTableSettings: persistedBt }
+            : settings,
+          set: async (payload) => {
+            if (payload?.bookmarkTableSettings) persistedBt = payload.bookmarkTableSettings;
+          },
+        },
+      },
+      permissions: {
+        request: async (req) => {
+          requestedPermissions.push(req);
+          return true;
+        },
+      },
       runtime: {
         getManifest: () => ({ background: { service_worker: "assets/background.js" } }),
-        sendMessage: async (msg) => msg.type === "getCurrentPageCaptureMode" ? { kind: "page" } : { ok: true },
+        sendMessage: async (msg) => {
+          if (msg.type === "getCurrentPageCaptureMode") return { kind: "unavailable" };
+          if (msg.type === "ensureBookmarkTable") {
+            persistedBt = {
+              enabled: true,
+              tableMemoId: "memo_bm_table",
+              notebookId: "inbox",
+              browserSyncEnabled: Boolean(msg.enableBrowserSync ?? persistedBt?.browserSyncEnabled),
+              cloudAiEnabled: false,
+            };
+            return { ok: true, tableMemoId: "memo_bm_table", btSettings: persistedBt };
+          }
+          return { ok: true };
+        },
         onMessage: { addListener: () => {}, removeListener: () => {} },
       },
     }, async () => {
@@ -403,6 +432,34 @@ test("popup switches secondary action between saveLinkOnly and saveToBookmarkTab
         root.render(createElement(Popup));
       });
       expect(window.document.getElementById("save-bookmark").textContent).toBe("saveLinkOnly");
+      // Outer onboarding card is permanently visible until enabled (no dismiss close button)
+      expect(window.document.getElementById("popup-bookmark-table-onboarding")).not.toBeNull();
+      expect(window.document.getElementById("popup-dismiss-bookmark-table")).toBeNull();
+
+      // One-click enable requests "bookmarks" permission right away, auto-enables mirror sync, and upgrades action button
+      await act(async () => {
+        window.document.getElementById("popup-enable-bookmark-table").dispatchEvent(
+          new window.Event("click", { bubbles: true }),
+        );
+      });
+      expect(requestedPermissions).toEqual([{ permissions: ["bookmarks"] }]);
+      expect(persistedBt.browserSyncEnabled).toBe(true);
+      expect(window.document.getElementById("save-bookmark").textContent).toBe("saveToBookmarkTable");
+      expect(window.document.getElementById("popup-bookmark-table-onboarding")).toBeNull();
+      expect(window.document.getElementById("popup-bookmark-table-enabled-banner")).not.toBeNull();
+      expect(window.document.getElementById("popup-open-bookmark-settings").textContent).toBe("bookmarkPopupConfigureAiOnly");
+
+      await act(async () => root.unmount());
+      root = null;
+
+      // Next popup open: outer onboarding card & banner are both gone (automatically tucked into Settings)
+      await act(async () => {
+        root = createRoot(window.document.getElementById("root"));
+        root.render(createElement(Popup));
+      });
+      expect(window.document.getElementById("popup-bookmark-table-onboarding")).toBeNull();
+      expect(window.document.getElementById("popup-bookmark-table-enabled-banner")).toBeNull();
+      expect(window.document.getElementById("save-bookmark").textContent).toBe("saveToBookmarkTable");
       await act(async () => root.unmount());
       root = null;
     });

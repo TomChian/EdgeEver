@@ -1,15 +1,27 @@
 import { useEffect, useState } from "react";
-import { Bookmark, Check, FileText, LoaderCircle, LockKeyhole, Settings, SquareDashedMousePointer, Table2 } from "lucide-react";
+import { ArrowUpRight, Bookmark, Check, FileText, LoaderCircle, LockKeyhole, Settings, Sparkles, SquareDashedMousePointer, Table2, X } from "lucide-react";
+import {
+  fetchCloudAiCreditsStatus,
+  isOfficialCloudAiInstance,
+  type CloudAiCreditsStatus,
+} from "../bookmark-cloud-ai";
+import {
+  getStoredCloudAccountProfiles,
+  type CloudAccountProfile,
+} from "../cloud-oauth";
 import {
   DEFAULT_BOOKMARK_TABLE_SETTINGS,
+  getBookmarkSyncLocalState,
   getBookmarkTableSettings,
+  saveBookmarkTableSettings,
   type BookmarkTableSettings,
   type SavedBookmarkTableRow,
 } from "../bookmark-table-sync";
-import { getSettings, type ExtensionSettings, type SavedClip } from "../extension";
-import { captureCurrentPage, startRegionClip } from "../popup";
+import { getSettings, normalizeInstanceUrl, type ExtensionSettings, type SavedClip } from "../extension";
+import { captureCurrentPage, enableBookmarkTableFromPopup, openBookmarkTableSettingsPage, startRegionClip } from "../popup";
 import { t } from "../i18n";
 import { BookmarkRowEditor } from "./bookmark-row-editor";
+import { PopupHeaderAccountPill } from "./cloud-account-widgets";
 import { Button, Status, type Feedback } from "./primitives";
 import { ClipEditor } from "./clip-editor";
 
@@ -21,6 +33,12 @@ export function Popup({ initialClip }: { initialClip?: SavedClip }) {
   const [bookmarkRow, setBookmarkRow] = useState<SavedBookmarkTableRow | undefined>(undefined);
   const [settings, setSettings] = useState<ExtensionSettings | null>(null);
   const [btSettings, setBtSettings] = useState<BookmarkTableSettings>(DEFAULT_BOOKMARK_TABLE_SETTINGS);
+  const [btReady, setBtReady] = useState(false);
+  const [btEnabling, setBtEnabling] = useState(false);
+  const [justEnabledInPopup, setJustEnabledInPopup] = useState(false);
+  const [cloudAiStatus, setCloudAiStatus] = useState<CloudAiCreditsStatus | null>(null);
+  const [accountProfile, setAccountProfile] = useState<CloudAccountProfile | null>(null);
+  const [unclassifiedCount, setUnclassifiedCount] = useState(0);
   const [mode, setMode] = useState<CaptureMode | null>(null);
   const [busy, setBusy] = useState(false);
   const [activeAction, setActiveAction] = useState<PopupActionKey | null>(null);
@@ -42,13 +60,58 @@ export function Popup({ initialClip }: { initialClip?: SavedClip }) {
     void Promise.all([
       getSettings(),
       getBookmarkTableSettings().catch(() => DEFAULT_BOOKMARK_TABLE_SETTINGS),
-    ]).then(([value, btValue]) => {
-      if (active) {
-        setSettings(value);
-        setBtSettings(btValue);
+      getStoredCloudAccountProfiles(),
+    ]).then(async ([value, btValue, profiles]) => {
+      if (!active) return;
+      setSettings(value);
+      setBtSettings(btValue);
+      const isOfficial = isOfficialCloudAiInstance(value.instanceUrl);
+      const initialProfile = isOfficial
+        ? profiles.primaryProfile
+        : btValue.cloudAiToken?.trim()
+          ? profiles.cloudAiProfile
+          : null;
+      setAccountProfile(initialProfile);
+
+      let pendingUnclassified = 0;
+      if (btValue.enabled && btValue.tableMemoId && value.instanceUrl.trim()) {
+        const syncState = await getBookmarkSyncLocalState(
+          value.instanceUrl,
+          btValue.tableMemoId,
+        ).catch(() => null);
+        pendingUnclassified = syncState?.unclassifiedCount ?? 0;
+        if (active) setUnclassifiedCount(pendingUnclassified);
+      }
+      if (!active) return;
+      setBtReady(true);
+
+      const shouldFetchCloudStatus =
+        value.instanceUrl.trim() &&
+        value.token.trim() &&
+        (isOfficial || Boolean(btValue.cloudAiToken?.trim())) &&
+        (!initialProfile ||
+          (btValue.enabled && !btValue.cloudAiEnabled && !btValue.aiPromptDismissed) ||
+          (btValue.enabled &&
+            btValue.cloudAiEnabled &&
+            !btValue.backlogPromptDismissed &&
+            pendingUnclassified > 0));
+
+      if (shouldFetchCloudStatus) {
+        void fetchCloudAiCreditsStatus(value, fetch, btValue)
+          .then((stat) => {
+            if (!active) return;
+            setCloudAiStatus(stat);
+            if (stat.supported && stat.account) {
+              setAccountProfile(stat.account);
+            }
+          })
+          .catch(() => undefined);
       }
     }).catch(error => {
-      if (active) setFeedback({ message: error instanceof Error ? error.message : t("saveFailed"), kind: "error" });
+      if (active) {
+        setBtReady(true);
+        setFeedback({ message: error instanceof Error ? error.message : t("saveFailed"), kind: "error" });
+      }
     });
     if (!initialClip) void chrome.runtime.sendMessage({ type: "getCurrentPageCaptureMode" }).then((value: CaptureMode | undefined) => { if (active) setMode(value ?? { kind: "unknown" }); }).catch(() => { if (active) setMode({ kind: "unknown" }); });
     return () => { active = false; };
@@ -88,6 +151,45 @@ export function Popup({ initialClip }: { initialClip?: SavedClip }) {
     try { await startRegionClip(settings); window.close(); }
     catch (error) { setFeedback({ message: error instanceof Error ? error.message : t("saveFailed"), kind: "error" }); }
     finally { setBusy(false); setActiveAction(null); }
+  }
+  async function enableBookmarkTableHere() {
+    if (!settings || btEnabling || busy) return;
+    setBtEnabling(true);
+    setFeedback({ message: "" });
+    try {
+      const nextBt = await enableBookmarkTableFromPopup(settings);
+      setBtSettings(nextBt);
+      setJustEnabledInPopup(true);
+    } catch (error) {
+      setFeedback({ message: error instanceof Error ? error.message : t("settingsSaveFailed"), kind: "error" });
+    } finally {
+      setBtEnabling(false);
+    }
+  }
+  async function enableCloudAiHere() {
+    const nextBt: BookmarkTableSettings = {
+      ...btSettings,
+      cloudAiEnabled: true,
+    };
+    setBtSettings(nextBt);
+    await saveBookmarkTableSettings(nextBt).catch(() => undefined);
+    void chrome.runtime.sendMessage({ type: "backfillBookmarkTableAi" }).catch(() => undefined);
+  }
+  async function dismissCloudAiPrompt() {
+    const nextBt: BookmarkTableSettings = {
+      ...btSettings,
+      aiPromptDismissed: true,
+    };
+    setBtSettings(nextBt);
+    await saveBookmarkTableSettings(nextBt).catch(() => undefined);
+  }
+  async function dismissBacklogPrompt() {
+    const nextBt: BookmarkTableSettings = {
+      ...btSettings,
+      backlogPromptDismissed: true,
+    };
+    setBtSettings(nextBt);
+    await saveBookmarkTableSettings(nextBt).catch(() => undefined);
   }
   const captureDisabled = !settings || !mode || busy || mode.kind === "unavailable";
   const primary = settings?.defaultCaptureMode ?? "clip";
@@ -195,6 +297,209 @@ export function Popup({ initialClip }: { initialClip?: SavedClip }) {
   );
 
   const hasSavedItem = Boolean(clip || bookmarkRow);
+  const showBookmarkOnboardingCard =
+    !initialClip &&
+    !hasSavedItem &&
+    btReady &&
+    !isUnconfigured &&
+    !btSettings.enabled;
+  const showBookmarkEnabledHandoff =
+    !initialClip &&
+    !hasSavedItem &&
+    justEnabledInPopup &&
+    btSettings.enabled;
+  const isSelfHostedUnboundAi =
+    Boolean(settings && !isOfficialCloudAiInstance(settings.instanceUrl) && !btSettings.cloudAiToken?.trim());
+  const canDirectEnableCloudAi =
+    Boolean(cloudAiStatus?.supported && cloudAiStatus.balance > 0);
+  const showCloudAiStage2Card =
+    !initialClip &&
+    !hasSavedItem &&
+    btReady &&
+    !isUnconfigured &&
+    btSettings.enabled &&
+    !justEnabledInPopup &&
+    !btSettings.cloudAiEnabled &&
+    !btSettings.aiPromptDismissed &&
+    (isSelfHostedUnboundAi || canDirectEnableCloudAi);
+  const showBacklogTopupCard =
+    !initialClip &&
+    !hasSavedItem &&
+    btReady &&
+    !isUnconfigured &&
+    btSettings.enabled &&
+    !justEnabledInPopup &&
+    btSettings.cloudAiEnabled &&
+    !btSettings.backlogPromptDismissed &&
+    unclassifiedCount > 0 &&
+    Boolean(cloudAiStatus?.supported && cloudAiStatus.balance === 0);
+
+  const bookmarkOnboardingSection = showBookmarkOnboardingCard ? (
+    <section
+      id="popup-bookmark-table-onboarding"
+      className="border-t border-border/80 bg-muted/35 px-3.5 py-2.5"
+    >
+      <div className="flex items-start gap-2">
+        <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-card text-foreground/85">
+          <Table2 aria-hidden="true" className="size-3.5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[12px] font-semibold text-foreground">
+            {t("bookmarkPopupPromptTitle")}
+          </h2>
+          <p className="mt-0.5 text-[11.5px] leading-[1.45] text-muted-foreground">
+            {t("bookmarkPopupPromptDesc")}
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <Button
+              id="popup-enable-bookmark-table"
+              type="button"
+              size="sm"
+              disabled={btEnabling || busy}
+              onClick={() => void enableBookmarkTableHere()}
+              className="h-7 gap-1.5 px-2.5 text-[11.5px] font-medium"
+            >
+              {btEnabling && <LoaderCircle aria-hidden="true" className="size-3 animate-spin" />}
+              <span>{t(btEnabling ? "bookmarkPopupEnabling" : "bookmarkPopupPromptAction")}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    </section>
+  ) : showBookmarkEnabledHandoff ? (
+    <section
+      id="popup-bookmark-table-enabled-banner"
+      className="border-t border-border/80 bg-muted/35 px-3.5 py-2.5"
+    >
+      <p className="text-[11.5px] leading-[1.45] text-foreground/90">
+        {t(btSettings.browserSyncEnabled ? "bookmarkPopupEnabledWithSyncHint" : "bookmarkPopupEnabledHint")}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button
+          id="popup-open-bookmark-settings"
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            openBookmarkTableSettingsPage();
+            window.close?.();
+          }}
+          className="h-7 gap-1 bg-card px-2.5 text-[11.5px] font-medium"
+        >
+          <span>{t(btSettings.browserSyncEnabled ? "bookmarkPopupConfigureAiOnly" : "bookmarkPopupConfigureSyncAi")}</span>
+          <ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
+        </Button>
+        {settings?.instanceUrl && btSettings.tableMemoId && (
+          <a
+            href={`${normalizeInstanceUrl(settings.instanceUrl)}/?memo=${encodeURIComponent(btSettings.tableMemoId)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-0.5 text-[11.5px] font-medium text-muted-foreground underline decoration-border underline-offset-4 transition hover:text-foreground"
+          >
+            <span>{t("openBookmarkTable")}</span>
+            <ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
+          </a>
+        )}
+      </div>
+    </section>
+  ) : showCloudAiStage2Card ? (
+    <section
+      id="popup-cloud-ai-onboarding"
+      className="border-t border-border/80 bg-muted/35 px-3.5 py-2.5"
+    >
+      <div className="flex items-start gap-2">
+        <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-border/80 bg-card text-foreground/85">
+          <Sparkles aria-hidden="true" className="size-3.5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h2 className="truncate text-[12px] font-semibold text-foreground">
+                {t("bookmarkPopupAiPromptTitle")}
+              </h2>
+              <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-foreground">
+                {canDirectEnableCloudAi && cloudAiStatus?.supported
+                  ? t("bookmarkCloudAiCreditsBadge", String(cloudAiStatus.balance))
+                  : t("bookmarkCloudAiFreeGiftBadge")}
+              </span>
+            </div>
+            <button
+              id="popup-dismiss-cloud-ai"
+              type="button"
+              aria-label={t("bookmarkPopupAiDismiss")}
+              title={t("bookmarkPopupAiDismiss")}
+              onClick={() => void dismissCloudAiPrompt()}
+              className="-me-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/80 transition hover:bg-muted hover:text-foreground"
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
+          <p className="mt-0.5 text-[11.5px] leading-[1.45] text-muted-foreground">
+            {t(isSelfHostedUnboundAi ? "bookmarkPopupAiSelfHostedDesc" : "bookmarkPopupAiCloudDesc")}
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            {canDirectEnableCloudAi ? (
+              <Button
+                id="popup-enable-cloud-ai"
+                type="button"
+                size="sm"
+                onClick={() => void enableCloudAiHere()}
+                className="h-7 gap-1.5 px-2.5 text-[11.5px] font-medium"
+              >
+                <span>{t("bookmarkPopupPromptAction")}</span>
+              </Button>
+            ) : (
+              <Button
+                id="popup-bind-selfhosted-cloud-ai"
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  openBookmarkTableSettingsPage();
+                  window.close?.();
+                }}
+                className="h-7 gap-1 bg-card px-2.5 text-[11.5px] font-medium"
+              >
+                <span>{t("bookmarkPopupAiBindAction")}</span>
+                <ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  ) : showBacklogTopupCard && cloudAiStatus?.supported ? (
+    <section
+      id="popup-cloud-ai-backlog"
+      className="border-t border-border/80 bg-muted/35 px-3.5 py-2.5"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-[11.5px] leading-[1.45] text-foreground/90">
+          {t("bookmarkAiBacklogExhaustedPrompt", String(unclassifiedCount))}
+        </p>
+        <button
+          id="popup-dismiss-backlog"
+          type="button"
+          aria-label={t("bookmarkPopupAiDismiss")}
+          onClick={() => void dismissBacklogPrompt()}
+          className="-me-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/80 transition hover:bg-muted hover:text-foreground"
+        >
+          <X aria-hidden="true" className="size-3.5" />
+        </button>
+      </div>
+      <div className="mt-2">
+        <a
+          href={cloudAiStatus.upgradeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex h-7 items-center gap-1 rounded-md bg-foreground px-2.5 text-[11.5px] font-medium text-background transition hover:opacity-90"
+        >
+          <span>{t("bookmarkAiUnlockPackButton")}</span>
+          <ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
+        </a>
+      </div>
+    </section>
+  ) : null;
 
   return <main className={initialClip ? "min-h-screen bg-card text-foreground" : "w-[320px] bg-card text-foreground"}>
     <header className="flex items-center gap-2 border-b border-border/80 px-3.5 py-2.5">
@@ -210,10 +515,19 @@ export function Popup({ initialClip }: { initialClip?: SavedClip }) {
         {access ? <LockKeyhole aria-hidden="true" className="size-3 shrink-0 text-amber-600 dark:text-amber-300" /> : adapted && <Check aria-hidden="true" className="size-3 shrink-0 text-foreground/70" />}
         <span id="capture-mode" className="truncate">{label}</span>
       </div>}
-      <Button id="settings" variant="ghost" size="icon-sm" className="ms-auto size-7 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" title={t("pluginSettings")} aria-label={t("pluginSettings")}
-        onClick={() => void chrome.runtime.openOptionsPage()}><Settings aria-hidden="true" className="size-[15px]" /></Button>
+      <div className="ms-auto flex shrink-0 items-center gap-1">
+        {!isUnconfigured && accountProfile && (
+          <PopupHeaderAccountPill
+            profile={accountProfile}
+            onClick={() => void chrome.runtime.openOptionsPage()}
+          />
+        )}
+        <Button id="settings" variant="ghost" size="icon-sm" className="size-7 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" title={t("pluginSettings")} aria-label={t("pluginSettings")}
+          onClick={() => void chrome.runtime.openOptionsPage()}><Settings aria-hidden="true" className="size-[15px]" /></Button>
+      </div>
     </header>
     {!hasSavedItem && menuActions}
+    {bookmarkOnboardingSection}
     <div className={statusMessage || isUnconfigured ? `${hasSavedItem ? "border-b" : "border-t"} border-border/80 px-3.5 py-2.5 ${statusKind === "error" ? "bg-rose-50/75 dark:bg-rose-950/45" : "bg-muted/45"}` : "sr-only"}>
       <Status kind={statusKind} message={statusMessage} busy={busy} className="mt-0" />
       {needsSettingsAction ? (

@@ -1,8 +1,10 @@
 import {
   BOOKMARK_SYNC_DEBOUNCE_MS,
+  backfillBookmarkTableWithCloudAi,
   ensureBookmarkTableMemo,
   getBookmarkSyncLocalState,
   getBookmarkTableSettings,
+  saveBookmarkTableSettings,
   syncBrowserBookmarksToTable,
   updateBookmarkTableRowFields,
   type BookmarkTableSettings,
@@ -15,6 +17,12 @@ let importingBookmarks = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingResyncAfterRun = false;
 let activeSyncPromise: Promise<unknown> | null = null;
+let activeEnsurePromise: Promise<{
+  tableMemoId: string;
+  btSettings: BookmarkTableSettings;
+  created: boolean;
+}> | null = null;
+let autoEnableSyncOnNextBookmarksGrantUntil = 0;
 
 async function hasBookmarksApiPermission(): Promise<boolean> {
   if (typeof chrome === "undefined" || !chrome.permissions?.contains) {
@@ -108,11 +116,31 @@ export function attachBookmarkMirrorListenersIfAvailable(): void {
   });
 }
 
+async function activateBrowserSyncAfterFirstEnableGrant(): Promise<void> {
+  if (activeEnsurePromise) {
+    await activeEnsurePromise.catch(() => undefined);
+  }
+  const btSettings = await getBookmarkTableSettings();
+  if (!btSettings.enabled) return;
+  if (!btSettings.browserSyncEnabled) {
+    await saveBookmarkTableSettings({
+      ...btSettings,
+      browserSyncEnabled: true,
+    });
+  }
+  attachBookmarkMirrorListenersIfAvailable();
+  void triggerAutomaticBookmarkMirrorSync();
+}
+
 export function registerBookmarkDaemonLifecycle(): void {
   attachBookmarkMirrorListenersIfAvailable();
   chrome.permissions?.onAdded?.addListener?.((added: { permissions?: string[] }) => {
     if (added?.permissions?.includes("bookmarks")) {
       attachBookmarkMirrorListenersIfAvailable();
+      if (Date.now() < autoEnableSyncOnNextBookmarksGrantUntil) {
+        autoEnableSyncOnNextBookmarksGrantUntil = 0;
+        void activateBrowserSyncAfterFirstEnableGrant();
+      }
     }
   });
   chrome.runtime?.onStartup?.addListener?.(() => {
@@ -123,25 +151,84 @@ export function registerBookmarkDaemonLifecycle(): void {
 
 export async function handleEnsureBookmarkTableMessage(options?: {
   forceCreateNew?: boolean;
+  autoEnableSyncOnPermission?: boolean;
+  enableBrowserSync?: boolean;
 }): Promise<{
   ok: true;
   tableMemoId: string;
   btSettings: BookmarkTableSettings;
   created: boolean;
 }> {
-  const [settings, btSettings] = await Promise.all([
-    getSettings(),
-    getBookmarkTableSettings(),
-  ]);
-  const ensured = await ensureBookmarkTableMemo(
-    settings,
-    { ...btSettings, enabled: true },
-    { forceCreateNew: options?.forceCreateNew === true },
-  );
+  if (options?.autoEnableSyncOnPermission) {
+    autoEnableSyncOnNextBookmarksGrantUntil = Date.now() + 60_000;
+  }
+
+  const runEnsure = async () => {
+    const [settings, btSettings] = await Promise.all([
+      getSettings(),
+      getBookmarkTableSettings(),
+    ]);
+    const ensured = await ensureBookmarkTableMemo(
+      settings,
+      { ...btSettings, enabled: true },
+      { forceCreateNew: options?.forceCreateNew === true },
+    );
+    return {
+      tableMemoId: ensured.snapshot.memoId,
+      btSettings: ensured.btSettings,
+      created: ensured.created,
+    };
+  };
+
+  let ensured: {
+    tableMemoId: string;
+    btSettings: BookmarkTableSettings;
+    created: boolean;
+  };
+  if (options?.forceCreateNew) {
+    ensured = await runEnsure();
+  } else {
+    if (!activeEnsurePromise) {
+      activeEnsurePromise = runEnsure().finally(() => {
+        activeEnsurePromise = null;
+      });
+    }
+    ensured = await activeEnsurePromise;
+  }
+
+  let finalBt = ensured.btSettings;
+  if (options?.enableBrowserSync) {
+    autoEnableSyncOnNextBookmarksGrantUntil = 0;
+    const permitted = await hasBookmarksApiPermission();
+    if (permitted) {
+      const latestStored = await getBookmarkTableSettings();
+      finalBt = {
+        ...ensured.btSettings,
+        ...latestStored,
+        enabled: true,
+        browserSyncEnabled: true,
+      };
+      await saveBookmarkTableSettings(finalBt);
+      attachBookmarkMirrorListenersIfAvailable();
+      void triggerAutomaticBookmarkMirrorSync();
+    }
+  } else if (Date.now() < autoEnableSyncOnNextBookmarksGrantUntil && (await hasBookmarksApiPermission())) {
+    // User already granted "bookmarks" while ensureBookmarkTableMemo was in flight
+    autoEnableSyncOnNextBookmarksGrantUntil = 0;
+    finalBt = {
+      ...ensured.btSettings,
+      enabled: true,
+      browserSyncEnabled: true,
+    };
+    await saveBookmarkTableSettings(finalBt);
+    attachBookmarkMirrorListenersIfAvailable();
+    void triggerAutomaticBookmarkMirrorSync();
+  }
+
   return {
     ok: true,
-    tableMemoId: ensured.snapshot.memoId,
-    btSettings: ensured.btSettings,
+    tableMemoId: ensured.tableMemoId,
+    btSettings: finalBt,
     created: ensured.created,
   };
 }
@@ -180,6 +267,28 @@ export async function handleManualBookmarkTableSyncMessage(): Promise<{
     settings,
     btSettings: { ...btSettings, enabled: true, browserSyncEnabled: true },
   });
+  activeSyncPromise = runPromise;
+  try {
+    return await runPromise;
+  } finally {
+    activeSyncPromise = null;
+  }
+}
+
+export async function handleBackfillBookmarkTableAiMessage(): Promise<{
+  ok: boolean;
+  aiClassified: number;
+  exhausted: boolean;
+  upgradeUrl: string | null;
+}> {
+  if (activeSyncPromise) {
+    await activeSyncPromise.catch(() => undefined);
+  }
+  const [settings, btSettings] = await Promise.all([
+    getSettings(),
+    getBookmarkTableSettings(),
+  ]);
+  const runPromise = backfillBookmarkTableWithCloudAi({ settings, btSettings });
   activeSyncPromise = runPromise;
   try {
     return await runPromise;

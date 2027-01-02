@@ -27,7 +27,17 @@ describe("extension manifests", () => {
         "http://localhost/*",
         "http://127.0.0.1/*",
       ]);
-      expect("web_accessible_resources" in manifest).toBe(false);
+      expect(manifest.web_accessible_resources).toEqual([
+        {
+          resources: ["options.html"],
+          matches: [
+            "https://app.edgeever.app/*",
+            "https://accounts.google.com/*",
+            "https://github.com/*",
+            "https://appleid.apple.com/*",
+          ],
+        },
+      ]);
       expect(manifest.content_scripts).toEqual([
         {
           matches: [
